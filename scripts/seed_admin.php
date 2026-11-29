@@ -67,6 +67,45 @@ if (db_driver() === 'pgsql' && strlen((string) ($cfg['app_secret'] ?? '')) < 32)
     fwrite(STDERR, "Attention : 'app_secret' absent ou trop court (min. 32 caractères) dans api/config.local.php.\n");
 }
 
+// Diagnostic détaillé de la connexion PostgreSQL (la ligne de commande peut afficher la vraie cause).
+if (db_driver() === 'pgsql') {
+    $d = $cfg['db'];
+    if (!extension_loaded('pdo_pgsql')) {
+        fwrite(STDERR, "Extension pdo_pgsql absente pour ce PHP en ligne de commande.\n"
+            . "Essayez le PHP de cPanel, par ex. : /opt/cpanel/ea-php82/root/usr/bin/php scripts/seed_admin.php ...\n");
+        exit(1);
+    }
+    if (($d['name'] ?? '') === '' || ($d['user'] ?? '') === '') {
+        fwrite(STDERR, "Base non configurée : renseignez 'name' et 'user' dans api/config.local.php.\n");
+        exit(1);
+    }
+    try {
+        new PDO(
+            sprintf('pgsql:host=%s;port=%s;dbname=%s;sslmode=%s', $d['host'], $d['port'], $d['name'], $d['sslmode']),
+            $d['user'],
+            $d['pass'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 10]
+        );
+    } catch (PDOException $e) {
+        $msg = $e->getMessage();
+        fwrite(STDERR, "Connexion PostgreSQL impossible.\n");
+        fwrite(STDERR, "  Hôte : {$d['host']}:{$d['port']} · Base : {$d['name']} · Utilisateur : {$d['user']}\n");
+        fwrite(STDERR, "  Cause : {$msg}\n\n");
+        $hint = 'Vérifiez les accès PostgreSQL dans api/config.local.php.';
+        if (stripos($msg, 'password authentication failed') !== false) {
+            $hint = "Mot de passe ou utilisateur incorrect. Dans cPanel, les noms ont un préfixe (ex. moncompte_utilisateur).";
+        } elseif (stripos($msg, 'does not exist') !== false) {
+            $hint = "Base ou utilisateur inexistant. Utilisez le nom complet avec le préfixe cPanel (ex. moncompte_caisse).";
+        } elseif (stripos($msg, 'permission denied') !== false) {
+            $hint = "L'utilisateur n'a pas accès à la base : cPanel → PostgreSQL Databases → « Add User to Database ».";
+        } elseif (stripos($msg, 'pg_hba') !== false || stripos($msg, 'refused') !== false || stripos($msg, 'could not connect') !== false || stripos($msg, 'timeout') !== false) {
+            $hint = "Le serveur refuse la connexion à cet hôte. Essayez 'host' => 'localhost' (au lieu de 127.0.0.1), ou 'sslmode' => 'disable'.";
+        }
+        fwrite(STDERR, "  À faire : {$hint}\n");
+        exit(1);
+    }
+}
+
 try {
     $pdo = db();
 
