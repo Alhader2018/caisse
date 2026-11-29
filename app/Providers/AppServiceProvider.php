@@ -37,7 +37,7 @@ class AppServiceProvider extends ServiceProvider
 
             $labels = [
                 'saisie' => 'Saisie', 'journal' => 'Journal', 'validation' => 'Opérations', 'sessions' => 'Sessions',
-                'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement', 'reclamations' => 'Réclamations',
+                'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement opérateur', 'reclamations' => 'Réclamations',
                 'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
             ];
             $tabs = [];

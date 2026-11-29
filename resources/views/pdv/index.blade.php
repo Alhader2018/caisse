@@ -5,69 +5,146 @@
     $user = auth()->user();
     $qs = fn (array $extra) => route('pdv', array_merge(request()->except('page'), $extra));
 @endphp
-<div class="page-head">
-    <div>
-        <h1>Comptes des PDV</h1>
-        <p>Dette = UV reçues − doublons annulés − payé en espèces − payé en UV · opérations validées uniquement ·
-            {{ $toutes ? 'toutes les têtes de pont' : ($tdp?->nom ?? '') }} · {{ $all ? 'tout l\'historique' : "du {$from} au {$to}" }}</p>
+<section class="tab-panel" data-tab-panel="pdv">
+    <div class="section-header">
+        <div>
+            <h2>Comptes des PDV &amp; suivi des impayés</h2>
+            <p class="hint" style="margin:2px 0 0">Dette = UV reçues − annulé − payé espèces − payé en UV ({{ $toutes ? 'toutes têtes de pont confondues' : 'tête de pont ' . ($tdp?->nom ?? '') }}).</p>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            @if ($counts['debtors'] > 0)<a class="btn btn-sm btn-danger" href="{{ $qs(['export' => 'csv', 'csv' => 'impayes']) }}">Exporter impayés (CSV)</a>@endif
+            @if ($counts['all'] > 0)<a class="btn btn-sm" href="{{ $qs(['export' => 'csv', 'csv' => 'tout']) }}">Exporter tout (CSV)</a>@endif
+        </div>
     </div>
-    <div class="row no-print">
-        <a class="btn" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
-        <a class="btn" href="{{ $qs(['export' => 'csv', 'impayes' => 1]) }}">CSV des impayés</a>
-        <button class="btn" type="button" onclick="window.print()">Imprimer</button>
-    </div>
-</div>
 
-<form class="card filters no-print" method="get" action="{{ route('pdv') }}">
-    <div class="field"><label for="from">Du</label><input id="from" type="date" name="from" value="{{ $from }}" @disabled($all)></div>
-    <div class="field"><label for="to">Au</label><input id="to" type="date" name="to" value="{{ $to }}" @disabled($all)></div>
-    <label class="check"><input type="checkbox" name="all" value="1" @checked($all)> Tout l'historique</label>
-    @unless ($user->isScoped())
-        <label class="check"><input type="checkbox" name="toutes" value="1" @checked($toutes)> Toutes les têtes de pont</label>
-    @endunless
-    <label class="check"><input type="checkbox" name="impayes" value="1" @checked(request()->boolean('impayes'))> Impayés seulement</label>
-    <div class="field grow"><label for="q">Recherche</label><input id="q" name="q" value="{{ request('q') }}" placeholder="N° PDV, responsable, téléphone…"></div>
-    <button class="btn btn-primary" type="submit">Afficher</button>
-</form>
-
-@if ($error)
-    <div class="alert alert-error">{{ $error }}</div>
-@else
-    <div class="kpis">
-        <div class="kpi accent"><div class="lbl">Total des dettes</div><div class="val neg">{{ fcfa($totals['total_debt']) }}</div><div class="meta">{{ $totals['debtors_count'] }} PDV débiteur(s)</div></div>
-        <div class="kpi"><div class="lbl">Jamais remboursés</div><div class="val">{{ $totals['unreturned_count'] }}</div><div class="meta">{{ fcfa($totals['unreturned_amount']) }}</div></div>
-        <div class="kpi"><div class="lbl">Retard ≥ 3 jours</div><div class="val">{{ $totals['overdue_count'] }}</div></div>
-        <div class="kpi"><div class="lbl">UV distribuées</div><div class="val">{{ fcfa($totals['uv_recues']) }}</div><div class="meta">Payé espèces {{ fcfa($totals['paye_especes']) }}</div></div>
+    <div class="kpi-grid" style="margin-bottom:14px">
+        <article class="kpi-card">
+            <div class="kpi-label">Total dettes impayées</div>
+            <div class="kpi-value" style="color:var(--danger)">{{ fcfa($totals['total_debt']) }}</div>
+            <div class="kpi-meta">{{ $totals['debtors_count'] }} PDV débiteur{{ $totals['debtors_count'] > 1 ? 's' : '' }}</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Non retournés (sans paiement)</div>
+            <div class="kpi-value" style="color:var(--danger)">{{ $totals['unreturned_count'] }}</div>
+            <div class="kpi-meta">Montant : {{ fcfa($totals['unreturned_amount']) }}</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">En retard (≥ 3 jours)</div>
+            <div class="kpi-value" style="color:var(--warning)">{{ $totals['overdue_count'] }}</div>
+            <div class="kpi-meta">{{ $totals['overdue_count'] > 0 ? 'À relancer en priorité' : 'Aucun retard ≥ 3 jours' }}</div>
+        </article>
     </div>
+
+    <form method="get" action="{{ route('pdv') }}" class="no-print">
+        <input type="hidden" name="filtre" value="{{ $filtre }}">
+        <div class="inline-controls">
+            <div class="field">
+                <label for="pdvScopeSelect">Périmètre</label>
+                <select id="pdvScopeSelect" name="perimetre" onchange="document.getElementById('pdvDateInputsWrap').classList.toggle('hidden', this.value !== 'range')">
+                    <option value="all" @selected($all)>Tout l'historique (recommandé)</option>
+                    <option value="range" @selected(!$all)>Période précise (62 j max)</option>
+                </select>
+            </div>
+            <div id="pdvDateInputsWrap" class="{{ $all ? 'hidden' : '' }}" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+                <div class="field"><label for="pdvFromInput">Du</label><input id="pdvFromInput" name="from" type="date" value="{{ $from }}"></div>
+                <div class="field"><label for="pdvToInput">Au</label><input id="pdvToInput" name="to" type="date" value="{{ $to }}"></div>
+            </div>
+            @unless ($user->isScoped())
+                <div class="field">
+                    <label for="pdvTdpSelect">Têtes de pont</label>
+                    <select id="pdvTdpSelect" name="tdp">
+                        <option value="toutes" @selected($toutes)>Toutes</option>
+                        <option value="courante" @selected(!$toutes)>{{ $tdp?->nom ?? 'Tête de pont courante' }}</option>
+                    </select>
+                </div>
+            @endunless
+            <button type="submit" class="btn btn-primary">Actualiser</button>
+        </div>
+
+        <div class="val-toolbar" style="margin-top:10px">
+            <div class="tabs-row" style="margin:0">
+                @foreach (['debtors' => 'Avec dette', 'unreturned' => 'Non retournés', 'overdue' => 'En retard ≥ 3j', 'all' => 'Tous'] as $k => $lbl)
+                    <a class="tab-btn {{ $filtre === $k ? 'active' : '' }}" href="{{ $qs(['filtre' => $k]) }}">{{ $lbl }} ({{ $counts[$k] }})</a>
+                @endforeach
+            </div>
+            <input name="q" type="search" value="{{ request('q') }}" placeholder="Filtrer PDV, nom, tél, TDP…" style="max-width:250px">
+        </div>
+    </form>
+
+    @if ($error)<div class="flash flash-error">{{ $error }}</div>@endif
 
     <div class="table-wrap">
         <table>
-            <thead><tr><th>PDV</th><th>Têtes de pont</th><th class="num">UV reçues</th><th class="num">Doublons</th><th class="num">Payé espèces</th><th class="num">Payé en UV</th><th class="num">Reste dû</th><th>Retard</th><th class="actions no-print">Relevé</th></tr></thead>
+            <thead>
+            <tr>
+                <th>PDV / Responsable</th>
+                <th>Dernier crédit</th>
+                <th>Dernier retour</th>
+                <th class="num">UV reçues</th>
+                <th class="num">Payé (Esp. / UV)</th>
+                <th class="num">Annulé</th>
+                <th class="num">Reste dû</th>
+                <th class="no-print" style="text-align:right">Actions</th>
+            </tr>
+            </thead>
             <tbody>
             @forelse ($rows as $r)
-                <tr>
-                    <td><strong>{{ fpdv($r['pdv']) }}</strong><span class="sub">{{ $r['responsable'] ?: '—' }}@if ($r['telephone']) · {{ $r['telephone'] }}@endif</span></td>
-                    <td class="small">{{ $r['tdp_names'] }}</td>
-                    <td class="num">{{ fcfa($r['uv_recues']) }}</td>
-                    <td class="num">{{ fcfa($r['annule']) }}</td>
-                    <td class="num">{{ fcfa($r['paye_especes']) }}</td>
-                    <td class="num">{{ fcfa($r['paye_uv']) }}</td>
-                    <td class="num"><strong class="{{ $r['reste_du'] > 0 ? 'neg' : 'pos' }}">{{ fcfa($r['reste_du']) }}</strong></td>
+                @php
+                    $subInfo = implode(' · ', array_filter([$r['responsable'], $r['telephone'], $r['tdp_names']]));
+                    $d = $r['days_overdue'];
+                    $color = $r['reste_du'] > 0 ? 'var(--danger)' : ($r['reste_du'] < 0 ? 'var(--info)' : 'var(--ok)');
+                    $period = request()->only(['perimetre', 'from', 'to', 'tdp']);
+                @endphp
+                <tr class="{{ $r['never_returned'] ? 'pdv-row-unreturned' : '' }}">
+                    <td><strong>{{ fpdv($r['pdv']) }}</strong>@if ($subInfo)<span class="cell-sub">{{ $subInfo }}</span>@endif</td>
                     <td>
-                        @if ($r['reste_du'] > 0)
-                            <span class="badge {{ $r['days_overdue'] >= 3 ? 'badge-danger' : 'badge-warn' }}">{{ $r['days_overdue'] }} j</span>
-                            @if ($r['never_returned'])<span class="sub">Aucun paiement depuis le crédit</span>@endif
+                        @if ($r['last_credit_date'])<strong>{{ $r['last_credit_date'] }}</strong>@else<span class="cell-sub">—</span>@endif
+                        <div style="margin-top:3px">
+                            @if ($r['reste_du'] > 0)
+                                <span class="badge {{ $d >= 7 ? 'badge-danger' : ($d >= 2 ? 'badge-warn' : 'badge-muted') }}">{{ $d === 0 ? "Aujourd'hui" : "J+{$d}" }}</span>
+                            @else
+                                <span class="badge badge-ok">Soldé</span>
+                            @endif
+                        </div>
+                    </td>
+                    <td>
+                        @if ($r['never_returned'])
+                            <span class="badge badge-danger">{{ $r['last_retour_date'] ? 'Non retourné depuis crédit' : 'Jamais retourné' }}</span>
+                            @if ($r['last_retour_date'])<span class="cell-sub">Ancien : {{ $r['last_retour_date'] }}</span>@endif
+                        @elseif ($r['last_retour_date'])
+                            <strong>{{ $r['last_retour_date'] }}</strong>
                         @else
-                            <span class="badge badge-ok">À jour</span>
+                            <span class="cell-sub">—</span>
                         @endif
                     </td>
-                    <td class="actions no-print"><a class="link-btn" href="{{ route('pdv.statement', array_merge(['numero' => $r['pdv']], request()->only(['from', 'to', 'all', 'toutes']))) }}">Relevé</a></td>
+                    <td class="num">{{ fcfa($r['uv_recues']) }}</td>
+                    <td class="num"><strong>{{ fcfa($r['paye_especes'] + $r['paye_uv']) }}</strong><span class="cell-sub">Esp. {{ fcfa($r['paye_especes']) }} · UV {{ fcfa($r['paye_uv']) }}</span></td>
+                    <td class="num">{{ fcfa($r['annule']) }}</td>
+                    <td class="num"><strong style="color:{{ $color }}">{{ fcfa($r['reste_du']) }}</strong></td>
+                    <td class="cell-actions no-print">
+                        <a class="btn-link" href="{{ route('pdv.statement', array_merge(['numero' => $r['pdv']], $period)) }}">Relevé</a>
+                        @if ($user->canManage() && $r['reste_du'] > 0)
+                            <a class="btn-link danger" href="{{ route('reclamations', ['pdv' => $r['pdv'], 'contact' => $r['responsable'], 'categorie' => 'retour_non_confirme', 'declare' => $r['reste_du'], 'description' => 'Dette non soldée : ' . fcfa($r['reste_du']) . ' (' . ($r['never_returned'] ? 'aucun retour depuis crédit' : 'retard J+' . $d) . ')']) }}">Réclamer</a>
+                        @endif
+                    </td>
                 </tr>
             @empty
-                <tr><td colspan="9" class="empty">Aucun mouvement PDV sur cette période.</td></tr>
+                <tr><td colspan="8" class="empty-cell">Aucun PDV dans cette sélection.</td></tr>
             @endforelse
             </tbody>
+            @if ($rows->isNotEmpty())
+                <tfoot>
+                <tr>
+                    <th>Total ({{ $rows->count() }})</th><th></th><th></th>
+                    <th class="num">{{ fcfa($rows->sum('uv_recues')) }}</th>
+                    <th class="num">{{ fcfa($rows->sum('paye_especes') + $rows->sum('paye_uv')) }}</th>
+                    <th class="num">{{ fcfa($rows->sum('annule')) }}</th>
+                    <th class="num" style="color:var(--danger)">{{ fcfa($rows->sum('reste_du')) }}</th>
+                    <th class="no-print"></th>
+                </tr>
+                </tfoot>
+            @endif
         </table>
     </div>
-@endif
+</section>
 @endsection

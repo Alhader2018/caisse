@@ -1,58 +1,54 @@
 @extends('layouts.app')
 @section('title', 'Annuaire PDV')
 @section('content')
-<div class="page-head"><div><h1>Annuaire des PDV</h1><p>{{ $total }} PDV enregistrés. Un PDV saisi pour la première fois est ajouté automatiquement.</p></div></div>
+<section class="tab-panel">
+    @include('partials.settings-tabs')
 
-<div class="grid-2">
-    <form method="post" action="{{ route('admin.pdvs.store') }}" class="card stack">
+    <form method="post" action="{{ route('admin.pdvs.store') }}" style="margin-bottom:14px">
         @csrf
-        <h2>{{ $editing ? 'Modifier le PDV ' . fpdv($editing->numero) : 'Ajouter ou modifier un PDV' }}</h2>
-        <div class="grid-2">
-            <div class="field"><label for="numero">N° PDV (8 chiffres)</label><input id="numero" name="numero" inputmode="numeric" required value="{{ old('numero', $editing?->numero) }}" @readonly($editing)></div>
-            <div class="field"><label for="responsable">Responsable</label><input id="responsable" name="responsable" maxlength="160" value="{{ old('responsable', $editing?->responsable) }}"></div>
+        <div class="form-grid-3">
+            <div class="field"><label for="pNumero">Numéro du PDV (8 chiffres)</label><input id="pNumero" name="numero" type="text" inputmode="numeric" maxlength="11" placeholder="Ex. 77 12 34 56" required value="{{ old('numero', $editing ? fpdv($editing->numero) : '') }}" @readonly($editing)></div>
+            <div class="field"><label for="pResp">Responsable</label><input id="pResp" name="responsable" type="text" maxlength="160" placeholder="Ex. Moussa Coulibaly" value="{{ old('responsable', $editing?->responsable) }}"></div>
+            <div class="field"><label for="pTel">Téléphone</label><input id="pTel" name="telephone" type="text" maxlength="40" placeholder="Facultatif (ex. 76 12 34 56)" value="{{ old('telephone', $editing?->telephone) }}"></div>
         </div>
-        <div class="grid-2">
-            <div class="field"><label for="telephone">Téléphone</label><input id="telephone" name="telephone" maxlength="40" value="{{ old('telephone', $editing?->telephone) }}"></div>
-            <div class="field"><label for="notes">Notes</label><input id="notes" name="notes" maxlength="1000" value="{{ old('notes', $editing?->notes) }}"></div>
+        <div class="field" style="margin-top:8px"><label for="pNotes">Notes</label><input id="pNotes" name="notes" type="text" maxlength="1000" placeholder="Ex. Hamdallaye ACI, Kalaban Coura…" value="{{ old('notes', $editing?->notes) }}"></div>
+        <div class="form-actions">
+            <input type="hidden" name="actif" value="1">
+            <button type="submit" class="btn btn-primary btn-sm">Enregistrer le PDV</button>
+            @if ($editing)<a class="btn btn-sm" href="{{ route('admin.pdvs') }}">Nouveau</a>@endif
+            <label class="btn btn-sm" style="cursor:pointer">
+                Importer Excel / CSV
+                <input id="pdvImport" type="file" accept=".xlsx,.csv,.tsv,.txt" style="display:none">
+            </label>
+            <span id="pdvImportResult" class="hint" style="margin:0" role="status"></span>
         </div>
-        <input type="hidden" name="actif" value="0">
-        <label class="check"><input type="checkbox" name="actif" value="1" @checked(old('actif', $editing?->actif ?? true))> Actif</label>
-        <div class="row"><button class="btn btn-primary" type="submit">Enregistrer</button>@if ($editing)<a class="btn" href="{{ route('admin.pdvs') }}">Annuler</a>@endif</div>
     </form>
 
-    <div class="card stack">
-        <h2>Importer depuis Excel / CSV</h2>
-        <p class="small muted">Colonnes reconnues : n° PDV (8 chiffres), responsable / nom, téléphone. Le fichier est lu sur cet appareil ; seules les lignes valides sont envoyées. Un champ vide n'écrase pas une valeur existante.</p>
-        <input type="file" id="pdvImport" accept=".xlsx,.csv,text/csv">
-        <p id="pdvImportResult" class="small" role="status"></p>
+    <form method="get" action="{{ route('admin.pdvs') }}" class="field" style="margin-bottom:8px">
+        <input name="q" type="search" value="{{ $q }}" placeholder="Rechercher un PDV ou responsable… ({{ $total }} PDV)">
+    </form>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>PDV</th><th>Responsable</th><th>Téléphone</th><th></th></tr></thead>
+            <tbody>
+            @forelse ($pdvs as $p)
+                <tr>
+                    <td><strong>{{ fpdv($p->numero) }}</strong>@if ($p->notes)<span class="cell-sub">{{ $p->notes }}</span>@endif</td>
+                    <td>{{ $p->responsable ?: '—' }}</td>
+                    <td>{{ $p->telephone ?: '—' }}</td>
+                    <td class="cell-actions"><a class="btn-link" href="{{ route('admin.pdvs', ['edit' => $p->numero, 'q' => $q]) }}">Modifier</a></td>
+                </tr>
+            @empty
+                <tr><td colspan="4" class="empty-cell">Aucun PDV.</td></tr>
+            @endforelse
+            </tbody>
+        </table>
     </div>
-</div>
-
-<form class="card filters" method="get" action="{{ route('admin.pdvs') }}">
-    <div class="field grow"><label for="q">Recherche</label><input id="q" name="q" value="{{ $q }}" placeholder="N° PDV, responsable, téléphone…"></div>
-    <button class="btn" type="submit">Rechercher</button>
-</form>
-
-<div class="table-wrap">
-    <table>
-        <thead><tr><th>N° PDV</th><th>Responsable</th><th>Téléphone</th><th>Notes</th><th>État</th><th class="actions">Action</th></tr></thead>
-        <tbody>
-        @forelse ($pdvs as $p)
-            <tr>
-                <td><strong>{{ fpdv($p->numero) }}</strong></td><td>{{ $p->responsable ?: '—' }}</td><td>{{ $p->telephone ?: '—' }}</td><td class="small">{{ $p->notes }}</td>
-                <td><span class="badge {{ $p->actif ? 'badge-ok' : 'badge-muted' }}">{{ $p->actif ? 'Actif' : 'Inactif' }}</span></td>
-                <td class="actions"><a class="link-btn" href="{{ route('admin.pdvs', ['edit' => $p->numero, 'q' => $q]) }}">Modifier</a></td>
-            </tr>
-        @empty
-            <tr><td colspan="6" class="empty">Aucun PDV.</td></tr>
-        @endforelse
-        </tbody>
-    </table>
-</div>
-{{ $pdvs->links() }}
+    {{ $pdvs->links() }}
+</section>
 @endsection
 
 @push('scripts')
 <script>window.PDV_IMPORT_URL = @json(route('admin.pdvs.import'));</script>
-<script type="module" src="{{ asset('js/pdv-import.js') }}?v=1"></script>
+<script type="module" src="{{ asset('js/pdv-import.js') }}?v=30"></script>
 @endpush

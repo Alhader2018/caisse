@@ -1,43 +1,57 @@
 @extends('layouts.app')
 @section('title', 'Utilisateurs')
 @section('content')
-<div class="page-head"><div><h1>Utilisateurs</h1><p>Les comptes tête de pont et agent de saisie sont rattachés à une seule tête de pont.</p></div></div>
+<section class="tab-panel">
+    @include('partials.settings-tabs')
 
-<form method="post" action="{{ $editing ? route('admin.users.update', $editing) : route('admin.users.store') }}" class="card stack">
-    @csrf
-    @if ($editing) @method('PUT') @endif
-    <h2>{{ $editing ? "Modifier « {$editing->username} »" : 'Nouveau compte' }}</h2>
-    <div class="grid-3">
-        <div class="field"><label for="username">Identifiant</label><input id="username" name="username" required maxlength="64" autocapitalize="none" value="{{ old('username', $editing?->username) }}" placeholder="ex. agent.marche"></div>
-        <div class="field"><label for="nom">Nom complet</label><input id="nom" name="nom" required maxlength="120" value="{{ old('nom', $editing?->nom) }}"></div>
-        <div class="field"><label for="password">{{ $editing ? 'Nouveau mot de passe (laisser vide pour garder)' : 'Mot de passe (8 caractères min.)' }}</label>
-            <input id="password" name="password" type="password" autocomplete="new-password" minlength="8" @required(!$editing)></div>
-    </div>
-    <div class="grid-3">
-        <div class="field"><label for="role">Profil</label>
-            <select id="role" name="role">@foreach ($roles as $k => $l)<option value="{{ $k }}" @selected(old('role', $editing?->role ?? 'agent_saisie') === $k)>{{ $l }}</option>@endforeach</select></div>
-        <div class="field"><label for="tete_de_pont_id">Tête de pont (tête de pont / agent)</label>
-            <select id="tete_de_pont_id" name="tete_de_pont_id"><option value="">—</option>@foreach ($tdps as $t)<option value="{{ $t->id }}" @selected((int) old('tete_de_pont_id', $editing?->tete_de_pont_id) === $t->id)>{{ $t->label() }}</option>@endforeach</select></div>
-        <div class="field" style="align-self:end">
-            <input type="hidden" name="actif" value="0">
-            <label class="check"><input type="checkbox" name="actif" value="1" @checked(old('actif', $editing?->actif ?? true))> Compte actif</label>
+    <form method="post" action="{{ $editing ? route('admin.users.update', $editing) : route('admin.users.store') }}" style="margin-bottom:14px">
+        @csrf
+        @if ($editing) @method('PUT') @endif
+        <div class="form-grid-2">
+            <div class="field"><label for="uUsername">Identifiant (sans espace)</label><input id="uUsername" name="username" type="text" placeholder="ex. mamadou.diallo" required maxlength="64" autocapitalize="none" value="{{ old('username', $editing?->username) }}"></div>
+            <div class="field"><label for="uNom">Nom complet</label><input id="uNom" name="nom" type="text" placeholder="Ex. Mamadou Diallo" required maxlength="120" value="{{ old('nom', $editing?->nom) }}"></div>
+            <div class="field">
+                <label for="uRole">Rôle</label>
+                <select id="uRole" name="role">
+                    @foreach (['agent_saisie' => 'Agent de saisie (saisie uniquement)', 'tete_de_pont' => 'Tête de pont (validation & caisse)', 'consulter' => 'Consultation (lecture & export uniquement)', 'admin' => 'Administrateur (accès complet)'] as $k => $l)
+                        <option value="{{ $k }}" @selected(old('role', $editing?->role ?? 'agent_saisie') === $k)>{{ $l }}</option>
+                    @endforeach
+                </select>
+            </div>
+            <div class="field">
+                <label for="userTdpSelect">Tête de pont affectée</label>
+                <select id="userTdpSelect" name="tete_de_pont_id">
+                    <option value="">— Toutes (Admin / Consultation) —</option>
+                    @foreach ($tdps as $t)<option value="{{ $t->id }}" @selected((int) old('tete_de_pont_id', $editing?->tete_de_pont_id) === $t->id)>{{ $t->label() }}</option>@endforeach
+                </select>
+            </div>
+            <div class="field"><label for="uPassword">Mot de passe</label><input id="uPassword" name="password" type="password" autocomplete="new-password" minlength="8" placeholder="{{ $editing ? 'Laisser vide pour ne pas changer' : '8 caractères minimum' }}" @required(!$editing)></div>
         </div>
-    </div>
-    <div class="row"><button class="btn btn-primary" type="submit">{{ $editing ? 'Enregistrer' : 'Créer le compte' }}</button>@if ($editing)<a class="btn" href="{{ route('admin.users') }}">Annuler</a>@endif</div>
-</form>
+        <div class="form-actions">
+            <input type="hidden" name="actif" value="0">
+            <label class="checkbox-row"><input type="checkbox" name="actif" value="1" @checked(old('actif', $editing?->actif ?? true))> Compte actif</label>
+            <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+            <a class="btn btn-sm" href="{{ route('admin.users') }}">Nouveau</a>
+        </div>
+    </form>
 
-<div class="table-wrap">
-    <table>
-        <thead><tr><th>Identifiant</th><th>Nom</th><th>Profil</th><th>Tête de pont</th><th>État</th><th class="actions">Action</th></tr></thead>
-        <tbody>
-        @foreach ($users as $u)
-            <tr>
-                <td><strong>{{ $u->username }}</strong></td><td>{{ $u->nom }}</td><td>{{ $u->roleLabel() }}</td><td>{{ $u->teteDePont?->nom ?? '—' }}</td>
-                <td><span class="badge {{ $u->actif ? 'badge-ok' : 'badge-muted' }}">{{ $u->actif ? 'Actif' : 'Désactivé' }}</span></td>
-                <td class="actions"><a class="link-btn" href="{{ route('admin.users', ['edit' => $u->id]) }}">Modifier</a></td>
-            </tr>
-        @endforeach
-        </tbody>
-    </table>
-</div>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle / TDP</th><th style="text-align:right">Statut</th></tr></thead>
+            <tbody>
+            @foreach ($users as $u)
+                <tr>
+                    <td><strong>{{ $u->username }}</strong></td>
+                    <td>{{ $u->nom }}</td>
+                    <td>{{ $u->roleLabel() }}<span class="cell-sub">{{ $u->teteDePont?->nom ?? 'Toutes les têtes de pont' }}</span></td>
+                    <td class="cell-actions">
+                        <span class="badge {{ $u->actif ? 'badge-ok' : 'badge-muted' }}">{{ $u->actif ? 'Actif' : 'Désactivé' }}</span>
+                        <a class="btn-link" href="{{ route('admin.users', ['edit' => $u->id]) }}">Modifier</a>
+                    </td>
+                </tr>
+            @endforeach
+            </tbody>
+        </table>
+    </div>
+</section>
 @endsection

@@ -1,40 +1,46 @@
 @extends('layouts.app')
-@section('title', "Journal d'audit")
+@section('title', 'Traces / Audit')
 @section('content')
-<div class="page-head"><div><h1>Journal d'audit</h1><p>Toutes les actions sensibles : connexions, saisies, validations, annulations, ouvertures et clôtures.</p></div></div>
+<section class="tab-panel">
+    @include('partials.settings-tabs')
 
-<form class="card filters" method="get" action="{{ route('admin.audit') }}">
-    <div class="field"><label for="username">Utilisateur</label><input id="username" name="username" value="{{ $filters['username'] }}"></div>
-    <div class="field"><label for="categorie">Catégorie</label>
-        <select id="categorie" name="categorie">
-            <option value="">Toutes</option>
-            @foreach (['operation' => 'Opérations', 'session' => 'Sessions', 'auth' => 'Connexions', 'user' => 'Utilisateurs', 'pdv' => 'PDV', 'tete_de_pont' => 'Têtes de pont', 'reclamation' => 'Réclamations'] as $k => $l)
-                <option value="{{ $k }}" @selected($filters['categorie'] === $k)>{{ $l }}</option>
-            @endforeach
-        </select></div>
-    <div class="field"><label for="from">Du</label><input id="from" type="date" name="from" value="{{ $filters['from'] }}"></div>
-    <div class="field"><label for="to">Au</label><input id="to" type="date" name="to" value="{{ $filters['to'] }}"></div>
-    <div class="field grow"><label for="q">Recherche</label><input id="q" name="q" value="{{ $filters['q'] }}"></div>
-    <button class="btn btn-primary" type="submit">Filtrer</button>
-</form>
+    <p class="hint">Historique complet des connexions (réussies et échouées), saisies, validations, annulations, sessions, réclamations et modifications d'utilisateurs.</p>
+    <form method="get" action="{{ route('admin.audit') }}" class="inline-controls">
+        <div class="field" style="min-width:140px">
+            <label for="auditCategorySelect">Type</label>
+            <select id="auditCategorySelect" name="categorie">
+                @foreach (['' => 'Toutes les actions', 'auth' => 'Connexions / Sécurité', 'operation' => 'Opérations (saisie / validation)', 'session' => 'Sessions (ouv. / ferm.)', 'reclamation' => 'Réclamations', 'user' => 'Utilisateurs', 'pdv' => 'PDV', 'tete_de_pont' => 'Têtes de pont'] as $k => $l)
+                    <option value="{{ $k }}" @selected($filters['categorie'] === $k)>{{ $l }}</option>
+                @endforeach
+            </select>
+        </div>
+        <div class="field"><label for="auditFrom">Du</label><input id="auditFrom" name="from" type="date" value="{{ $filters['from'] }}"></div>
+        <div class="field"><label for="auditTo">Au</label><input id="auditTo" name="to" type="date" value="{{ $filters['to'] }}"></div>
+        <div class="field" style="flex:1;min-width:160px">
+            <label for="auditSearchInput">Recherche</label>
+            <input id="auditSearchInput" name="q" type="search" value="{{ $filters['q'] }}" placeholder="Utilisateur, PDV, montant, IP…">
+        </div>
+        <button type="submit" class="btn btn-primary btn-sm">Actualiser</button>
+    </form>
 
-<div class="table-wrap">
-    <table>
-        <thead><tr><th>Date</th><th>Utilisateur</th><th>Action</th><th>Détail</th><th>Adresse IP</th></tr></thead>
-        <tbody>
-        @forelse ($logs as $l)
-            <tr>
-                <td class="small">{{ $l->created_at?->format('d/m/Y H:i:s') }}</td>
-                <td><strong>{{ $l->user_nom ?: $l->username }}</strong><span class="sub">{{ $l->username }} · {{ $l->user_role }}</span></td>
-                <td><code>{{ $l->action }}</code></td>
-                <td class="small">{{ $l->summary }}</td>
-                <td class="small">{{ $l->ip_address }}</td>
-            </tr>
-        @empty
-            <tr><td colspan="5" class="empty">Aucune entrée.</td></tr>
-        @endforelse
-        </tbody>
-    </table>
-</div>
-{{ $logs->links() }}
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Date / Heure</th><th>Utilisateur</th><th>Action</th><th>Détail</th><th>IP</th></tr></thead>
+            <tbody>
+            @forelse ($logs as $l)
+                <tr>
+                    <td><strong>{{ $l->created_at?->format('d/m/Y') }}</strong><span class="cell-sub">{{ $l->created_at?->format('H:i:s') }}</span></td>
+                    <td><strong>{{ $l->user_nom ?: $l->username }}</strong><span class="cell-sub">{{ $l->username }} · {{ $l->user_role }}</span></td>
+                    <td><code>{{ $l->action }}</code></td>
+                    <td>{{ $l->summary }}</td>
+                    <td><span class="cell-sub">{{ $l->ip_address }}</span></td>
+                </tr>
+            @empty
+                <tr><td colspan="5" class="empty-cell">Aucune trace pour ces critères.</td></tr>
+            @endforelse
+            </tbody>
+        </table>
+    </div>
+    {{ $logs->links() }}
+</section>
 @endsection

@@ -2,76 +2,109 @@
 @section('title', 'Bilan')
 @section('content')
 @php
-    $qs = fn (array $extra) => route('bilan', array_merge(request()->query(), $extra));
-    $scopeTitle = ['caisse' => 'Espèces (caisse)', 'uv' => 'Stock UV', 'global' => 'Espèces + UV'][$scope];
+    $qs = fn (array $extra) => route('bilan', array_merge(request()->except('export'), $extra));
+    $total = $bilan['cash']['solde'] + $bilan['uv']['solde'];
+    $soldeShown = $scope === 'caisse' ? $bilan['cash']['solde'] : ($scope === 'uv' ? $bilan['uv']['solde'] : $total);
+    $soldeLabel = ['caisse' => 'Solde Espèces (Caisse)', 'uv' => 'Solde UV (Stock)', 'global' => 'Solde Total (Espèces + UV)'][$scope];
 @endphp
-<div class="page-head">
-    <div>
-        <h1>Bilan — {{ $scopeTitle }}</h1>
-        <p>{{ $tdp?->label() }} · {{ $periodText }} · {{ $bilan['ops_count'] }} opération(s) validée(s)</p>
+<section class="tab-panel" data-tab-panel="bilan">
+    <div class="section-header">
+        <div>
+            <h2>Bilan <span class="badge {{ $soldeShown < 0 ? 'badge-danger' : 'badge-ok' }}" style="margin-left:6px">Solde : {{ fcfa($soldeShown) }}</span></h2>
+            <p class="hint" style="margin:3px 0 0">{{ $tdp?->label() }} · {{ $periodText }} · solde espèces, solde UV et mouvements validés en Crédit et Débit.</p>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <a class="btn btn-sm" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
+            <button type="button" class="btn btn-sm" onclick="window.print()">Imprimer</button>
+        </div>
     </div>
-    <div class="row no-print">
-        <a class="btn" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
-        <button class="btn" type="button" onclick="window.print()">Imprimer</button>
-    </div>
-</div>
 
-<div class="row no-print">
-    <div class="seg">
-        @foreach (['caisse' => 'Espèces', 'uv' => 'Stock UV', 'global' => 'Global'] as $k => $l)
-            <a class="{{ $scope === $k ? 'active' : '' }}" href="{{ $qs(['scope' => $k]) }}">{{ $l }}</a>
-        @endforeach
+    <div class="kpi-grid" style="margin-bottom:14px">
+        <article class="kpi-card">
+            <div class="kpi-label">Solde Espèces (Caisse)</div>
+            <div class="kpi-value">{{ fcfa($bilan['cash']['solde']) }}</div>
+            <div class="kpi-meta">Ouv. {{ fcfa($bilan['cash']['opening']) }} · Crédit +{{ fcfa($bilan['cash']['entrees']) }} · Débit −{{ fcfa($bilan['cash']['sorties']) }}</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Solde UV (Stock)</div>
+            <div class="kpi-value">{{ fcfa($bilan['uv']['solde']) }}</div>
+            <div class="kpi-meta">Ouv. {{ fcfa($bilan['uv']['opening']) }} · Crédit +{{ fcfa($bilan['uv']['entrees']) }} · Débit −{{ fcfa($bilan['uv']['sorties']) }}</div>
+        </article>
+        <article class="kpi-card">
+            <div class="kpi-label">Solde Total (Espèces + UV)</div>
+            <div class="kpi-value">{{ fcfa($total) }}</div>
+            <div class="kpi-meta">Crédit PDV accordé : {{ fcfa($bilan['credit_accorde']) }}</div>
+        </article>
     </div>
-    <div class="seg">
-        <a class="{{ $mode === 'synthese' ? 'active' : '' }}" href="{{ $qs(['mode' => 'synthese']) }}">Synthèse</a>
-        <a class="{{ $mode === 'detail' ? 'active' : '' }}" href="{{ $qs(['mode' => 'detail']) }}">Détail</a>
-    </div>
-    <div class="seg">
-        <a class="{{ !$periode ? 'active' : '' }}" href="{{ $qs(['periode' => 'jour']) }}">Journée</a>
-        <a class="{{ $periode ? 'active' : '' }}" href="{{ $qs(['periode' => 'period']) }}">Période</a>
-    </div>
-</div>
 
-@if ($periode)
-    <form class="card filters no-print" method="get" action="{{ route('bilan') }}">
-        <input type="hidden" name="scope" value="{{ $scope }}"><input type="hidden" name="mode" value="{{ $mode }}"><input type="hidden" name="periode" value="period">
-        <div class="field"><label for="from">Du</label><input id="from" type="date" name="from" value="{{ $from }}"></div>
-        <div class="field"><label for="to">Au</label><input id="to" type="date" name="to" value="{{ $to }}"></div>
-        <button class="btn btn-primary" type="submit">Calculer</button>
-    </form>
-    <p class="small muted">En mode période, les soldes d'ouverture ne sont pas inclus : le bilan montre les mouvements de la période.</p>
-@endif
-@if ($error)<div class="alert alert-error">{{ $error }}</div>@endif
-
-<div class="kpis">
-    <div class="kpi accent"><div class="lbl">Espèces</div><div class="val">{{ fcfa($bilan['cash']['solde']) }}</div>
-        <div class="meta">Ouv. {{ fcfa($bilan['cash']['opening']) }} · +{{ fcfa($bilan['cash']['entrees']) }} · −{{ fcfa($bilan['cash']['sorties']) }}</div></div>
-    <div class="kpi accent"><div class="lbl">Stock UV</div><div class="val">{{ fcfa($bilan['uv']['solde']) }}</div>
-        <div class="meta">Ouv. {{ fcfa($bilan['uv']['opening']) }} · +{{ fcfa($bilan['uv']['entrees']) }} · −{{ fcfa($bilan['uv']['sorties']) }}</div></div>
-    <div class="kpi"><div class="lbl">Crédit accordé</div><div class="val">{{ fcfa($bilan['credit_accorde']) }}</div></div>
-    @if ($session && !$session->isOpen())
-        <div class="kpi"><div class="lbl">Écart de clôture espèces</div><div class="val {{ ecart_class($session->ecart_especes) }}">{{ fcfa($session->ecart_especes, true) }}</div></div>
+    @if ($debts['debtors_count'] > 0)
+        <div class="debt-overview-bar no-print">
+            <div>
+                <strong>Suivi impayés PDV :</strong>
+                <span>{{ fcfa($debts['total_debt']) }} dus par {{ $debts['debtors_count'] }} PDV · {{ $debts['unreturned_count'] }} non retourné(s) · {{ $debts['overdue_count'] }} en retard ≥ 3 j</span>
+            </div>
+            @if (auth()->user()->canManage() || auth()->user()->isConsulter())
+                <a class="btn btn-sm btn-danger" href="{{ route('pdv', ['filtre' => 'unreturned']) }}">Voir les non retournés →</a>
+            @endif
+        </div>
     @endif
-</div>
 
-<div class="table-wrap">
-    <table>
-        <thead><tr><th>Libellé</th><th class="num">Crédit (entrées)</th><th class="num">Débit (sorties)</th></tr></thead>
-        <tbody>
-        @forelse ($bilan['rows'] as $r)
-            <tr>
-                <td>@if ($r['opening'])<em>{{ $r['libelle'] }}</em>@else{{ $r['libelle'] }}@endif<span class="sub">{{ $r['sub'] }}</span></td>
-                <td class="num">{{ $r['credit'] ? fcfa($r['credit']) : '' }}</td>
-                <td class="num">{{ $r['debit'] ? fcfa($r['debit']) : '' }}</td>
-            </tr>
-        @empty
-            <tr><td colspan="3" class="empty">Aucun mouvement validé.</td></tr>
-        @endforelse
-        </tbody>
-        <tfoot>
-            <tr><td>Totaux</td><td class="num">{{ fcfa($bilan['total_credit']) }}</td><td class="num">{{ fcfa($bilan['total_debit']) }}</td></tr>
-            <tr><td>Solde (crédit − débit)</td><td class="num" colspan="2">{{ fcfa($bilan['solde']) }}</td></tr>
-        </tfoot>
-    </table>
-</div>
+    <div class="bilan-toolbar no-print">
+        <div class="tabs-row" style="margin:0">
+            @foreach (['global' => 'Espèces + UV', 'caisse' => 'Espèces uniquement', 'uv' => 'UV uniquement'] as $k => $l)
+                <a class="tab-btn {{ $scope === $k ? 'active' : '' }}" href="{{ $qs(['scope' => $k]) }}">{{ $l }}</a>
+            @endforeach
+        </div>
+        <div class="bilan-right-controls">
+            <div class="tabs-row" style="margin:0">
+                <a class="tab-btn {{ $mode === 'synthese' ? 'active' : '' }}" href="{{ $qs(['mode' => 'synthese']) }}">Par rubrique</a>
+                <a class="tab-btn {{ $mode === 'detail' ? 'active' : '' }}" href="{{ $qs(['mode' => 'detail']) }}">Détail opérations</a>
+            </div>
+            <select class="bilan-select" title="Période du bilan" onchange="window.location = this.value">
+                <option value="{{ $qs(['periode' => 'jour']) }}" @selected(!$periode)>Journée courante</option>
+                <option value="{{ $qs(['periode' => 'period']) }}" @selected($periode)>Période…</option>
+            </select>
+        </div>
+    </div>
+
+    @if ($periode)
+        <form class="bilan-period-bar no-print" method="get" action="{{ route('bilan') }}">
+            <input type="hidden" name="scope" value="{{ $scope }}"><input type="hidden" name="mode" value="{{ $mode }}"><input type="hidden" name="periode" value="period">
+            <label>Du <input name="from" type="date" value="{{ $from }}"></label>
+            <label>au <input name="to" type="date" value="{{ $to }}"></label>
+            <button type="submit" class="btn btn-sm btn-primary">Actualiser</button>
+        </form>
+    @endif
+    @if ($error)<div class="flash flash-error">{{ $error }}</div>@endif
+
+    <div class="table-wrap">
+        <table class="bilan-table">
+            <thead><tr><th>Libellé</th><th class="num">Crédit</th><th class="num">Débit</th></tr></thead>
+            <tbody>
+            @forelse ($bilan['rows'] as $r)
+                <tr class="{{ $r['opening'] ? 'bilan-row-opening' : '' }}">
+                    <td><strong>{{ $r['libelle'] }}</strong>@if ($r['sub'])<span class="cell-sub">{{ $r['sub'] }}</span>@endif</td>
+                    <td class="num bilan-credit">{{ $r['credit'] ? fcfa($r['credit']) : '' }}</td>
+                    <td class="num bilan-debit">{{ $r['debit'] ? fcfa($r['debit']) : '' }}</td>
+                </tr>
+            @empty
+                <tr><td colspan="3" class="empty-cell">Aucun mouvement validé.</td></tr>
+            @endforelse
+            </tbody>
+            <tfoot>
+                <tr class="bilan-total-row"><th>Total</th><th class="num bilan-credit">{{ fcfa($bilan['total_credit']) }}</th><th class="num bilan-debit">{{ fcfa($bilan['total_debit']) }}</th></tr>
+                @if ($scope === 'global')
+                    <tr class="bilan-subsolde-row"><th>Solde Espèces (Caisse)</th><th class="num bilan-credit">{{ fcfa($bilan['cash']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
+                    <tr class="bilan-subsolde-row"><th>Solde UV (Stock)</th><th class="num bilan-credit">{{ fcfa($bilan['uv']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
+                @endif
+                <tr class="bilan-solde-row"><th>{{ $soldeLabel }}</th><th class="num bilan-credit">{{ fcfa($soldeShown) }}</th><th class="num bilan-debit">—</th></tr>
+            </tfoot>
+        </table>
+    </div>
+
+    <div class="dash-footer-meta">
+        <span>{{ $bilan['ops_count'] }} opération(s) validée(s)@if ($periode) · soldes d'ouverture non inclus en mode période @endif</span>
+        @if ($session && !$session->isOpen())<span>Écart de clôture espèces : {{ fcfa($session->ecart_especes, true) }}</span>@endif
+    </div>
+</section>
 @endsection

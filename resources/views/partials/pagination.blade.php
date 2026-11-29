@@ -1,7 +1,7 @@
 @if ($paginator->hasPages())
-    <nav class="row between no-print" aria-label="Pagination">
-        <span class="small muted">Page {{ $paginator->currentPage() }}@if (method_exists($paginator, 'lastPage')) sur {{ $paginator->lastPage() }}@endif</span>
-        <span class="row">
+    <nav class="pager no-print" aria-label="Pagination">
+        <span>Page {{ $paginator->currentPage() }}@if (method_exists($paginator, 'lastPage')) sur {{ $paginator->lastPage() }}@endif</span>
+        <span style="display:flex;gap:8px">
             @if ($paginator->onFirstPage())
                 <span class="btn btn-sm" aria-disabled="true">← Précédent</span>
             @else

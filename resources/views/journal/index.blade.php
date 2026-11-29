@@ -4,85 +4,106 @@
 @php
     $user = auth()->user();
     $qs = fn (array $extra) => route('journal', array_merge(request()->except('page'), $extra));
+    $multi = $from !== $to;
 @endphp
-<div class="page-head">
-    <div>
-        <h1>Journal des opérations</h1>
-        <p>{{ $tdp?->label() }} · {{ $from === $to ? "Journée du {$from}" : "Du {$from} au {$to}" }}</p>
+<section class="tab-panel" data-tab-panel="journal">
+    <div class="section-header">
+        <div>
+            <h2>{{ $multi ? 'Journal de la période' : 'Journal du jour' }} <span class="badge badge-muted" style="margin-left:6px">{{ $rows->count() }}</span></h2>
+            <p class="hint" style="margin:2px 0 0">Suivi de l'état de chaque opération (en attente, validée ou annulée) · {{ $multi ? "du {$from} au {$to}" : "journée du {$from}" }}</p>
+        </div>
+        <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <a class="btn btn-sm" href="{{ $qs([]) }}">Actualiser</a>
+            <a class="btn btn-sm" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
+        </div>
     </div>
-    <div class="row no-print">
-        <a class="btn" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
-        <button class="btn" type="button" onclick="window.print()">Imprimer</button>
-    </div>
-</div>
 
-<form class="card filters no-print" method="get" action="{{ route('journal') }}">
-    @unless ($user->isAgent())
-        <div class="field"><label for="from">Du</label><input id="from" type="date" name="from" value="{{ $from }}"></div>
-        <div class="field"><label for="to">Au</label><input id="to" type="date" name="to" value="{{ $to }}"></div>
-    @endunless
-    <div class="field"><label for="h_from">De</label><input id="h_from" type="time" name="h_from" value="{{ $hFrom }}"></div>
-    <div class="field"><label for="h_to">À</label><input id="h_to" type="time" name="h_to" value="{{ $hTo }}"></div>
-    <div class="field grow"><label for="q">Recherche</label><input id="q" name="q" value="{{ $q }}" placeholder="PDV, nom, référence, montant…"></div>
-    <input type="hidden" name="statut" value="{{ $statut }}">
-    <button class="btn btn-primary" type="submit">Filtrer</button>
-</form>
+    <form method="get" action="{{ route('journal') }}" class="no-print">
+        <input type="hidden" name="statut" value="{{ $statut }}">
+        <div class="val-toolbar">
+            <div class="tabs-row" style="margin:0">
+                @foreach (['all' => 'Toutes', 'en_attente' => 'En attente', 'validee' => 'Validées', 'annulee' => 'Annulées'] as $k => $lbl)
+                    <a class="tab-btn {{ $statut === $k ? 'active' : '' }}" href="{{ $qs(['statut' => $k]) }}">{{ $lbl }} ({{ $counts[$k] }})</a>
+                @endforeach
+            </div>
+            <input name="q" type="search" value="{{ $q }}" placeholder="Filtrer PDV, montant, motif…" style="max-width:250px">
+        </div>
 
-<div class="seg no-print" role="tablist">
-    @foreach (['all' => 'Toutes', 'en_attente' => 'En attente', 'validee' => 'Validées', 'annulee' => 'Annulées'] as $k => $lbl)
-        <a class="{{ $statut === $k ? 'active' : '' }}" href="{{ $qs(['statut' => $k]) }}">{{ $lbl }} ({{ $counts[$k] }})</a>
-    @endforeach
-</div>
+        <div class="journal-datetime-bar">
+            @unless ($user->isAgent())
+                <label>Du <input name="from" type="date" value="{{ $from }}"></label>
+                <label>au <input name="to" type="date" value="{{ $to }}"></label>
+            @endunless
+            <label>De <input name="h_from" type="time" value="{{ $hFrom }}"></label>
+            <label>à <input name="h_to" type="time" value="{{ $hTo }}"></label>
+            <button type="submit" class="btn btn-sm btn-primary">Filtrer</button>
+            <a class="btn btn-sm" href="{{ route('journal') }}">Réinitialiser</a>
+        </div>
+    </form>
 
-<div class="table-wrap">
-    <table>
-        <thead>
-        <tr>
-            <th>{{ $from === $to ? 'Heure' : 'Date / heure' }}</th><th>Statut</th><th>Opération</th><th>PDV / compte</th>
-            <th class="num">Montant</th><th>Règlement</th><th>Réf.</th><th class="no-print actions">Actions</th>
-        </tr>
-        </thead>
-        <tbody>
-        @forelse ($rows as $op)
-            @php
-                $locked = !$op->session?->isOpen();
-                $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && (!$user->isAgent() || $op->statut === 'en_attente');
-            @endphp
-            <tr class="{{ $op->statut === 'en_attente' ? 'row-pending' : '' }}">
-                <td>@if ($from !== $to)<strong>{{ $op->journeeIso() }}</strong><span class="sub">{{ $op->heure }}</span>@else{{ $op->heure }}@endif</td>
-                <td>
-                    @include('partials.op-statut', ['op' => $op])
-                    @if ($op->validatedBy && $op->statut !== 'en_attente')<span class="sub">{{ $op->validatedBy->nom }}</span>@endif
-                    @if ($op->motif_annulation)<span class="sub">Motif : {{ $op->motif_annulation }}</span>@endif
-                </td>
-                <td><strong>{{ $op->shortLabel() }}</strong>@if ($op->createdBy)<span class="sub">Saisi par {{ $op->createdBy->nom }}</span>@endif</td>
-                <td><strong>{{ $op->target() }}</strong><span class="sub">{{ $op->pdv?->responsable ?: $op->commentaire }}</span></td>
-                <td class="num"><strong>{{ fcfa($op->montant) }}</strong></td>
-                <td><span class="badge badge-{{ \App\Support\Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span></td>
-                <td><code>{{ $op->reference_op ?: '—' }}</code></td>
-                <td class="actions no-print">
-                    @if ($canModify)
-                        <a class="link-btn" href="{{ route('saisie', ['edit' => $op->id]) }}">Modifier</a>
-                        <form class="inline-form" method="post" action="{{ route('operations.destroy', $op) }}" onsubmit="return confirm('Supprimer cette opération de {{ fcfa($op->montant) }} ?')">
-                            @csrf @method('DELETE')<button class="link-btn danger" type="submit">Suppr.</button>
-                        </form>
-                    @elseif ($locked)
-                        <span class="sub" title="Session clôturée : corrigez par une opération dans la session ouverte">Verrouillée (clôturée)</span>
-                    @else
-                        <span class="sub">—</span>
-                    @endif
-                    @if ($user->canManage())
-                        <a class="link-btn" href="{{ route('reclamations', ['operation_id' => $op->id, 'pdv' => $op->pdv_numero, 'contact' => $op->pdv?->responsable, 'declare' => $op->montant, 'ref' => $op->reference_op, 'description' => $op->shortLabel() . ' (' . $op->heure . ') · ' . ($op->commentaire ?: 'À vérifier')]) }}">Réclamer</a>
-                    @endif
-                </td>
+    <div class="table-wrap">
+        <table>
+            <thead>
+            <tr>
+                <th>Heure</th>
+                <th>État / Session</th>
+                <th>Opération</th>
+                <th>PDV / compte</th>
+                <th class="num">Montant</th>
+                <th>Règlement</th>
+                <th>Réf.</th>
+                <th class="no-print" style="text-align:right">Actions</th>
             </tr>
-        @empty
-            <tr><td colspan="8" class="empty">Aucune opération pour ces critères.</td></tr>
-        @endforelse
-        </tbody>
-        @if ($rows->isNotEmpty())
-            <tfoot><tr><td colspan="4">{{ $rows->count() }} opération(s)</td><td class="num">{{ fcfa($rows->where('statut', 'validee')->sum('montant')) }}<span class="sub">validées</span></td><td colspan="3"></td></tr></tfoot>
-        @endif
-    </table>
-</div>
+            </thead>
+            <tbody>
+            @forelse ($rows as $op)
+                @php
+                    $locked = !$op->session?->isOpen();
+                    $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && (!$user->isAgent() || $op->statut === 'en_attente');
+                    $targetSub = $op->pdv?->responsable ?: $op->commentaire;
+                @endphp
+                <tr>
+                    <td>@if ($multi)<strong>{{ $op->journeeIso() }}</strong><span class="cell-sub">{{ $op->heure ?: '—' }}</span>@else{{ $op->heure ?: '—' }}@endif</td>
+                    <td>
+                        @include('partials.op-statut', ['op' => $op])
+                        @if ($op->session)<span class="cell-sub">{{ $op->session->journeeIso() }}{{ $locked ? ' · clôturée' : '' }}</span>@endif
+                        @if ($op->validatedBy && $op->statut !== 'en_attente')<span class="cell-sub">{{ $op->validatedBy->nom }}</span>@endif
+                    </td>
+                    <td>
+                        <strong>{{ $op->shortLabel() }}</strong>
+                        @if ($op->motif_annulation)<span class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</span>
+                        @elseif ($op->commentaire && $op->pdv?->responsable)<span class="cell-sub">{{ $op->commentaire }}</span>@endif
+                    </td>
+                    <td>
+                        <strong>{{ $op->target() }}</strong>
+                        @if ($targetSub)<span class="cell-sub">{{ $targetSub }}</span>@endif
+                    </td>
+                    <td class="num"><strong>{{ fcfa($op->montant) }}</strong></td>
+                    <td><span class="badge badge-{{ \App\Support\Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span></td>
+                    <td><code>{{ $op->reference_op ?: '—' }}</code></td>
+                    <td class="cell-actions no-print">
+                        @if ($canModify)
+                            <a class="btn-link" href="{{ route('saisie', ['edit' => $op->id]) }}">Modifier</a>
+                            <form class="inline-form" method="post" action="{{ route('operations.destroy', $op) }}" onsubmit="return confirm('Supprimer cette opération de {{ fcfa($op->montant) }} ?')">
+                                @csrf @method('DELETE')<button type="submit" class="btn-link danger">Suppr.</button>
+                            </form>
+                        @elseif ($user->isConsulter())
+                            <span class="cell-sub">Lecture</span>
+                        @elseif ($locked)
+                            <span class="cell-sub" title="Session clôturée : corrigez par une nouvelle opération dans la session ouverte">Verrouillée (session fermée)</span>
+                        @else
+                            <span class="cell-sub">Verrouillée</span>
+                        @endif
+                        @if ($user->canManage())
+                            <a class="btn-link" href="{{ route('reclamations', ['operation_id' => $op->id, 'pdv' => $op->pdv_numero, 'contact' => $op->pdv?->responsable, 'declare' => $op->montant, 'ref' => $op->reference_op, 'description' => $op->shortLabel() . ' (' . $op->heure . ') · ' . ($op->commentaire ?: 'À vérifier')]) }}">Réclamer</a>
+                        @endif
+                    </td>
+                </tr>
+            @empty
+                <tr><td colspan="8" class="empty-cell">Aucune opération pour ces critères (date / heure / état).</td></tr>
+            @endforelse
+            </tbody>
+        </table>
+    </div>
+</section>
 @endsection

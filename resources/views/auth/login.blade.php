@@ -3,31 +3,41 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Connexion · Caisse UV</title>
-    <link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=1">
+    <meta name="theme-color" content="#000000">
+    <title>Connexion · Caisse UV de la tête de pont</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=30">
 </head>
 <body>
-<div class="auth-wrap">
-    <div class="card auth-card stack">
-        <div class="row"><span class="brand-mark">UV</span><h1>Caisse UV</h1></div>
-        <p class="muted">Connectez-vous avec l'identifiant fourni par votre administrateur.</p>
-        @include('partials.flash')
-        <form method="post" action="{{ route('login.post') }}" class="stack">
+<section class="auth-screen">
+    <div class="auth-card">
+        <div class="auth-logo">
+            <img src="{{ asset('icons/icon.svg') }}" alt="Caisse UV">
+            <div>
+                <h1>Caisse UV de la tête de pont</h1>
+                <p>Registre partagé · Connexion internet requise</p>
+            </div>
+        </div>
+
+        @if ($errors->any())
+            <div class="auth-error">{{ $errors->first() }}</div>
+        @endif
+
+        <form method="post" action="{{ route('login.post') }}">
             @csrf
-            <div class="field">
-                <label for="username">Identifiant</label>
-                <input id="username" name="username" value="{{ old('username') }}" autocomplete="username" autocapitalize="none" required autofocus>
+            <div class="field" style="margin-bottom:12px">
+                <label for="loginUsername">Identifiant</label>
+                <input id="loginUsername" name="username" type="text" value="{{ old('username') }}" autocomplete="username" autocapitalize="none" placeholder="ex. admin, tdp ou agent" required autofocus>
             </div>
-            <div class="field">
-                <label for="password">Mot de passe</label>
-                <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <div class="field" style="margin-bottom:12px">
+                <label for="loginPassword">Mot de passe</label>
+                <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
             </div>
-            <label class="check"><input type="checkbox" name="remember" value="1"> Rester connecté sur cet appareil</label>
-            <button class="btn btn-primary btn-lg" type="submit">Se connecter</button>
+            <label class="checkbox-row" style="margin-bottom:16px"><input type="checkbox" name="remember" value="1"> Rester connecté sur cet appareil</label>
+            <button type="submit" class="btn btn-primary" style="width:100%;height:44px">Se connecter au registre partagé</button>
         </form>
-        <p class="small muted">Une connexion internet est nécessaire : chaque saisie est enregistrée directement sur le serveur.</p>
+        <p class="hint" style="margin-top:12px;text-align:center">Chaque saisie est enregistrée directement sur le serveur.</p>
     </div>
-</div>
+</section>
 </body>
 </html>

@@ -1,15 +1,12 @@
-@if (session('success'))
-    <div class="alert alert-success no-print" role="status">{{ session('success') }}</div>
-@endif
+{{-- Les succès s'affichent en « toast » (voir layouts/app). Avertissements et erreurs restent visibles. --}}
 @if (session('warning'))
-    <div class="alert alert-warning no-print" role="status">{{ session('warning') }}</div>
+    <div class="flash flash-warning no-print" role="status">{{ session('warning') }}</div>
 @endif
 @if (session('error'))
-    <div class="alert alert-error no-print" role="alert"><strong>Action refusée</strong>{{ session('error') }}</div>
+    <div class="flash flash-error no-print" role="alert"><div><strong>Action refusée</strong>{{ session('error') }}</div></div>
 @endif
 @if ($errors->any())
-    <div class="alert alert-error no-print" role="alert">
-        <strong>Vérifiez la saisie</strong>
-        <ul>@foreach ($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul>
+    <div class="flash flash-error no-print" role="alert">
+        <div><strong>Vérifiez la saisie</strong><ul>@foreach ($errors->all() as $e)<li>{{ $e }}</li>@endforeach</ul></div>
     </div>
 @endif

@@ -27,15 +27,18 @@ class SessionController extends Controller
         $openSummary = $open ? $this->caisse->summary($open) : null;
         $pendingCount = $open ? $open->operations()->where('statut', 'en_attente')->count() : 0;
 
+        $scope = $request->query('scope') === 'day' ? 'day' : 'all';
         $history = $tdp
-            ? SessionCaisse::with(['openedBy', 'closedBy'])->where('tete_de_pont_id', $tdp->id)->orderByDesc('journee')->paginate(31)
+            ? SessionCaisse::with(['openedBy', 'closedBy'])->where('tete_de_pont_id', $tdp->id)
+                ->when($scope === 'day', fn ($q) => $q->whereDate('journee', Context::journee($user)))
+                ->orderByDesc('journee')->paginate(31)->withQueryString()
             : null;
         $summaries = [];
         foreach ($history ?? [] as $s) {
             $summaries[$s->id] = $this->caisse->summary($s);
         }
 
-        return view('sessions.index', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'history', 'summaries'));
+        return view('sessions.index', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'history', 'summaries', 'scope'));
     }
 
     public function open(Request $request)

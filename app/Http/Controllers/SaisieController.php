@@ -61,6 +61,7 @@ class SaisieController extends Controller
         return view('saisie.index', [
             'tdp' => $tdp,
             'session' => $session,
+            'todaySession' => $tdp ? $caisse->sessionForDay($tdp->id, CaisseService::today()) : null,
             'ops' => $ops,
             'summary' => $summary,
             'available' => $available,

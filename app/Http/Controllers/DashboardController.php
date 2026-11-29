@@ -49,6 +49,12 @@ class DashboardController extends Controller
         $debts = $reports->pdvAccounts(null, null, null)['totals'];
         $openRecs = Reclamation::whereIn('statut', ['ouverte', 'en_cours'])->count();
 
-        return view('dashboard.index', compact('journee', 'since', 'rows', 'recentEcarts', 'debts', 'openRecs'));
+        // Journée de la tête de pont sélectionnée (vue d'origine)
+        $tdp = Context::tdp($request->user());
+        $daySession = $tdp ? $caisse->sessionForDay($tdp->id, $journee) : null;
+        $day = $daySession ? $caisse->summary($daySession) : null;
+        $dayPending = $daySession ? Operation::where('session_caisse_id', $daySession->id)->where('statut', 'en_attente')->count() : 0;
+
+        return view('dashboard.index', compact('journee', 'since', 'rows', 'recentEcarts', 'debts', 'openRecs', 'tdp', 'daySession', 'day', 'dayPending'));
     }
 }

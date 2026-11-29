@@ -15,7 +15,7 @@ class BilanController extends Controller
         $user = $request->user();
         $tdp = Context::tdp($user);
         $journee = Context::journee($user);
-        $scope = in_array($request->query('scope'), ['caisse', 'uv', 'global'], true) ? $request->query('scope') : 'caisse';
+        $scope = in_array($request->query('scope'), ['caisse', 'uv', 'global'], true) ? $request->query('scope') : 'global';
         $mode = $request->query('mode') === 'detail' ? 'detail' : 'synthese';
         $periode = $request->query('periode') === 'period';
         $from = (string) $request->query('from', $journee);
@@ -57,6 +57,8 @@ class BilanController extends Controller
             }, "bilan_{$scope}_{$from}" . ($from !== $to ? "_{$to}" : '') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
         }
 
-        return view('bilan.index', compact('tdp', 'scope', 'mode', 'periode', 'from', 'to', 'bilan', 'periodText', 'error', 'session'));
+        $debts = $reports->pdvAccounts($user->isScoped() ? $tdp?->id : null, null, null)['totals'];
+
+        return view('bilan.index', compact('tdp', 'scope', 'mode', 'periode', 'from', 'to', 'bilan', 'periodText', 'error', 'session', 'debts'));
     }
 }

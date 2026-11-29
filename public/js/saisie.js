@@ -1,4 +1,4 @@
-/* Saisie des opérations : sélection des tuiles, aides et garde-fous.
+/* Saisie des opérations : tuiles, aides et garde-fous (même comportement que l'application d'origine).
    Les règles définitives (soldes, verrous) sont toujours vérifiées par le serveur. */
 (function () {
   'use strict';
@@ -9,17 +9,25 @@
   const $ = (id) => document.getElementById(id);
   const tileInput = $('tileInput');
   const pdvInput = $('pdvInput');
-  const pdvHint = $('pdvHint');
+  const pdvHint = $('pdvLookupHint');
+  const pdvGuard = $('pdvGuardBar');
+  const pdvDebt = $('pdvDebtAlert');
   const montantInput = $('montantInput');
-  const montantHelp = $('montantHelp');
-  const guard = $('thousandsGuard');
+  const preview = $('montantPreview');
+  const thousands = $('thousandsGuard');
   const compteInput = $('compteInput');
+  const compteSelect = $('compteTdpSelect');
+  const autoWrap = $('autoReceiveTdpWrap');
+  const autoCheck = $('autoReceiveTdpCheck');
 
   const fmt = (n) => Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const fcfa = (n, signed = false) => (n < 0 ? '−' : signed && n > 0 ? '+' : '') + fmt(n) + ' F';
+  const spaced = (n) => Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const digits = (s) => String(s || '').replace(/\D/g, '');
   const parseMontant = () => { const d = digits(montantInput.value); return d === '' ? null : parseInt(d, 10); };
   const fmtPdv = (d) => d.replace(/(\d{2})(?=\d)/g, '$1 ');
+  const showGuard = (el, html, danger) => { el.innerHTML = html; el.className = 'inline-guard' + (danger ? ' guard-danger' : ''); };
+  const hideGuard = (el) => { if (el) { el.innerHTML = ''; el.className = 'inline-guard hidden'; } };
 
   function deltas(type, reglement, m) {
     let c = 0, u = 0;
@@ -33,82 +41,113 @@
     }
     return { c, u };
   }
-
   const tile = () => (D.tiles || {})[tileInput.value] || null;
 
   /* ---------- Tuiles ---------- */
-  function selectTile(key) {
+  function selectTile(key, focus = true) {
     const t = (D.tiles || {})[key];
     if (!t) return;
     tileInput.value = key;
-    document.querySelectorAll('[data-tile]').forEach((b) => {
-      const on = b.dataset.tile === key;
-      b.classList.toggle('selected', on);
-      b.setAttribute('aria-checked', on ? 'true' : 'false');
-    });
-    $('tileDescription').textContent = t.description;
-    $('tileImpacts').innerHTML = t.impacts.map(([l, tone]) => `<span class="impact ${tone}">${l}</span>`).join('');
-    $('pdvBlock').classList.toggle('hidden', !t.needs_pdv);
-    $('compteBlock').classList.toggle('hidden', t.needs_pdv);
+    document.querySelectorAll('[data-tile-key]').forEach((b) => b.classList.toggle('active', b.dataset.tileKey === key));
+    $('opExplainText').textContent = t.description;
+    $('opExplainImpacts').innerHTML = t.impacts.map(([l, tone]) => `<span class="impact-chip impact-${tone}">${l}</span>`).join('');
+    $('pdvFieldWrap').classList.toggle('hidden', !t.needs_pdv);
+    $('compteFieldWrap').classList.toggle('hidden', t.needs_pdv);
     if (!t.needs_pdv) {
-      $('compteLabel').textContent = t.compte_label || 'Compte';
-      compteInput.placeholder = t.compte_placeholder || '';
+      $('compteLabel').textContent = t.compte_label || 'Compte / origine';
+      compteInput.placeholder = t.compte_placeholder || 'Opérateur / Banque';
+      const tdpCapable = t.type_op === 'envoi_uv' || t.type_op === 'appro_uv';
+      compteSelect.classList.toggle('hidden', !tdpCapable || compteSelect.options.length <= 1);
+      if (!tdpCapable) compteSelect.value = '';
+      $('compteHelper').textContent = t.type_op === 'envoi_uv' ? 'Transfert sortant (hors vente PDV)' : t.type_op === 'appro_uv' ? 'Approvisionnement du stock' : 'Opération hors PDV';
     }
-    const mirror = $('mirrorBlock');
-    if (mirror) {
-      const show = t.type_op === 'envoi_uv' && !D.editingId && !D.isAgent && document.querySelectorAll('#mirrorTdp option').length > 0;
-      mirror.classList.toggle('hidden', !show);
-    }
+    syncCompteSelect();
     refresh();
-    (t.needs_pdv ? pdvInput : montantInput).focus();
+    if (focus) (t.needs_pdv ? pdvInput : montantInput).focus();
   }
-  document.querySelectorAll('[data-tile]').forEach((b) => b.addEventListener('click', () => selectTile(b.dataset.tile)));
+  document.querySelectorAll('[data-tile-key]').forEach((b) => b.addEventListener('click', () => selectTile(b.dataset.tileKey)));
+
+  function syncCompteSelect() {
+    if (!compteSelect) return;
+    const t = tile();
+    const opt = compteSelect.selectedOptions[0];
+    if (opt && opt.value) compteInput.value = opt.dataset.label || opt.textContent;
+    compteInput.classList.toggle('hidden', Boolean(opt && opt.value));
+    if (autoWrap) {
+      const show = t && t.type_op === 'envoi_uv' && Boolean(opt && opt.value);
+      autoWrap.classList.toggle('hidden', !show);
+      if (!show && autoCheck) autoCheck.checked = false;
+      if (show && autoCheck) autoCheck.checked = true;
+    }
+  }
+  compteSelect?.addEventListener('change', () => {
+    if (!compteSelect.value) compteInput.value = '';
+    syncCompteSelect();
+  });
 
   /* ---------- Montant ---------- */
   function formatMontantField() {
     const d = digits(montantInput.value);
-    montantInput.value = d === '' ? '' : parseInt(d, 10).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    montantInput.value = d === '' ? '' : spaced(parseInt(d, 10));
   }
   montantInput.addEventListener('input', () => { formatMontantField(); refresh(); });
-  document.querySelectorAll('[data-quick]').forEach((b) =>
+  document.querySelectorAll('[data-quick-amt]').forEach((b) =>
     b.addEventListener('click', () => {
-      if (b.dataset.quick === 'clear') montantInput.value = '';
-      else montantInput.value = String((parseMontant() || 0) + parseInt(b.dataset.quick, 10));
-      formatMontantField();
+      montantInput.value = spaced(parseInt(b.dataset.quickAmt, 10));
       refresh();
-      montantInput.focus();
     })
   );
+  $('opClearBtn').addEventListener('click', () => {
+    pdvInput.value = '';
+    montantInput.value = '';
+    compteInput.value = '';
+    if (compteSelect) compteSelect.value = '';
+    ['heureInput', 'refInput', 'commentaireInput'].forEach((id) => { if ($(id)) $(id).value = ''; });
+    pdvInput.classList.remove('input-invalid');
+    montantInput.classList.remove('input-invalid');
+    pdvHint.textContent = '';
+    hideGuard(pdvGuard); hideGuard(pdvDebt);
+    syncCompteSelect();
+    refresh();
+    (tile()?.needs_pdv ? pdvInput : montantInput).focus();
+  });
 
   function refresh() {
     const t = tile();
     const m = parseMontant();
 
-    // Montant probablement saisi en milliers (ex. 1 300 au lieu de 1 300 000)
+    // Garde-fou milliers (100 à 25 000 F)
     if (m !== null && m >= 100 && m <= 25000) {
-      guard.classList.remove('hidden');
-      guard.innerHTML = `<span>Montant en milliers ? ${fcfa(m)} semble petit.</span><button type="button" class="btn btn-sm" id="x1000">× 1 000 → ${fcfa(m * 1000)}</button>`;
-      $('x1000').addEventListener('click', () => { montantInput.value = String(m * 1000); formatMontantField(); refresh(); });
+      showGuard(thousands, `<span>Montant en milliers ? <strong>${fcfa(m)}</strong> semble petit.</span><button type="button" id="applyThousandsBtn">× 1 000 → ${fcfa(m * 1000)}</button>`);
+      $('applyThousandsBtn').addEventListener('click', () => { montantInput.value = spaced(m * 1000); refresh(); });
     } else {
-      guard.classList.add('hidden');
-      guard.innerHTML = '';
+      hideGuard(thousands);
     }
 
-    montantInput.classList.remove('invalid');
-    montantHelp.className = 'help';
-    if (!t || !D.available) { montantHelp.textContent = ''; return; }
+    montantInput.classList.remove('input-invalid');
+    preview.className = 'field-helper muted';
+    if (!t || !D.available) { preview.textContent = D.isAgent ? 'Saisie bloquée : aucun solde ouvert sur votre tête de pont' : ''; if (D.isAgent) preview.className = 'field-helper error'; return; }
+    const pend = D.isAgent ? ' · En attente' : '';
+    const probe = deltas(t.type_op, t.reglement, 1);
     const { c, u } = deltas(t.type_op, t.reglement, m || 0);
-    const pend = D.isAgent ? ' (opérations en attente comprises)' : '';
-    if (u < 0 || (m === null && deltas(t.type_op, t.reglement, 1).u < 0)) {
-      const after = D.available.uv + u;
-      montantHelp.textContent = `Stock UV disponible : ${fcfa(D.available.uv)}${pend}` + (m ? ` → après : ${fcfa(after)}` : '');
-      if (m && after < 0) { montantHelp.textContent = `Stock d'UV insuffisant : disponible ${fcfa(D.available.uv)}, demandé ${fcfa(m)}.`; montantHelp.className = 'help error'; montantInput.classList.add('invalid'); }
-    } else if (c < 0 || (m === null && deltas(t.type_op, t.reglement, 1).c < 0)) {
-      const after = D.available.especes + c;
-      montantHelp.textContent = `Espèces disponibles : ${fcfa(D.available.especes)}${pend}` + (m ? ` → après : ${fcfa(after)}` : '');
-      if (m && after < 0) { montantHelp.textContent = `Solde espèces insuffisant : disponible ${fcfa(D.available.especes)}, demandé ${fcfa(m)}.`; montantHelp.className = 'help error'; montantInput.classList.add('invalid'); }
+    if (probe.u < 0) {
+      if (m && D.available.uv + u < 0) {
+        preview.textContent = `Stock d'UV insuffisant sur la tête de pont : disponible ${fcfa(D.available.uv)}, demandé ${fcfa(m)}.`;
+        preview.className = 'field-helper error';
+        montantInput.classList.add('input-invalid');
+      } else {
+        preview.textContent = `Disponible UV : ${fcfa(D.available.uv)}${pend}`;
+      }
+    } else if (probe.c < 0) {
+      if (m && D.available.especes + c < 0) {
+        preview.textContent = `Solde caisse (espèces) insuffisant sur la tête de pont : disponible ${fcfa(D.available.especes)}, demandé ${fcfa(m)}.`;
+        preview.className = 'field-helper error';
+        montantInput.classList.add('input-invalid');
+      } else {
+        preview.textContent = `Disponible caisse : ${fcfa(D.available.especes)}${pend}`;
+      }
     } else {
-      montantHelp.textContent = m ? fcfa(m) : '';
+      preview.textContent = m ? `${fcfa(m)}${pend}` : '';
     }
   }
 
@@ -116,17 +155,17 @@
   let pdvMap = null;
   let pdvLoading = null;
   function loadPdvs() {
-    if (pdvMap || pdvLoading) return pdvLoading;
-    pdvLoading = fetch(D.pdvLookupUrl, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
-      .then((r) => (r.ok ? r.json() : {}))
-      .then((j) => { pdvMap = j || {}; })
-      .catch(() => { pdvMap = {}; });
+    if (pdvMap) return Promise.resolve();
+    if (!pdvLoading) {
+      pdvLoading = fetch(D.pdvLookupUrl, { headers: { Accept: 'application/json' }, credentials: 'same-origin' })
+        .then((r) => (r.ok ? r.json() : {}))
+        .then((j) => { pdvMap = j || {}; })
+        .catch(() => { pdvMap = {}; });
+    }
     return pdvLoading;
   }
-
   function nearPdv(d) {
-    if (!pdvMap) return null;
-    for (const num of Object.keys(pdvMap)) {
+    for (const num of Object.keys(pdvMap || {})) {
       if (num.length !== 8 || num === d) continue;
       let diff = 0;
       for (let i = 0; i < 8 && diff < 2; i++) if (num[i] !== d[i]) diff++;
@@ -138,38 +177,39 @@
   async function pdvCheck() {
     const d = digits(pdvInput.value).slice(0, 8);
     pdvInput.value = fmtPdv(d);
-    pdvInput.classList.remove('invalid');
-    pdvHint.className = 'help';
+    pdvInput.classList.remove('input-invalid');
+    pdvHint.className = 'field-helper';
+    hideGuard(pdvGuard); hideGuard(pdvDebt);
     if (d.length === 0) { pdvHint.textContent = ''; return; }
-    if (d.length < 8) { pdvHint.textContent = `${d.length}/8 chiffres`; return; }
+    if (d.length < 8) { pdvHint.textContent = `${d.length}/8 chiffres`; pdvHint.className = 'field-helper muted'; return; }
 
     const tdpHit = (D.tdpNumbers || []).find((t) => t.numero === d);
     if (tdpHit) {
-      pdvHint.textContent = `Ce numéro est celui de la tête de pont « ${tdpHit.nom} » : utilisez « Envoi d'UV » ou « Réception d'UV ».`;
-      pdvHint.className = 'help error';
-      pdvInput.classList.add('invalid');
+      pdvHint.textContent = '';
+      showGuard(pdvGuard, `<span>Ce numéro est celui de la tête de pont <strong>${tdpHit.nom}</strong> : utilisez « Envoi d'UV » ou « Réception d'UV ».</span>`, true);
+      pdvInput.classList.add('input-invalid');
       return;
     }
     await loadPdvs();
-    const parts = [];
-    let cls = 'help';
-    if (pdvMap && Object.prototype.hasOwnProperty.call(pdvMap, d)) {
-      parts.push(pdvMap[d] ? `PDV : ${pdvMap[d]}` : 'PDV répertorié (sans nom)');
+    if (Object.prototype.hasOwnProperty.call(pdvMap, d)) {
+      pdvHint.textContent = pdvMap[d] ? pdvMap[d] : 'PDV répertorié (sans nom)';
     } else {
+      pdvHint.textContent = 'Nouveau PDV : il sera ajouté à l\'annuaire.';
+      pdvHint.className = 'field-helper muted';
       const near = nearPdv(d);
-      if (near) { parts.push(`PDV non répertorié. Vouliez-vous dire ${fmtPdv(near)}${pdvMap[near] ? ` (${pdvMap[near]})` : ''} ?`); cls = 'help warn'; }
-      else { parts.push('Nouveau PDV : il sera ajouté à l\'annuaire.'); }
+      if (near) {
+        showGuard(pdvGuard, `<span>Vouliez-vous dire <strong>${fmtPdv(near)}</strong>${pdvMap[near] ? ` (${pdvMap[near]})` : ''} ? 1 chiffre d'écart.</span><button type="button" id="usePdvSuggest">Utiliser</button>`);
+        $('usePdvSuggest').addEventListener('click', () => { pdvInput.value = fmtPdv(near); pdvCheck(); });
+      }
     }
     const debt = (D.debts || {})[d];
-    if (debt) { parts.push(`Dette en cours : ${fcfa(debt.reste_du)} · ${debt.days_overdue} jour(s)`); cls = 'help warn'; }
-    pdvHint.textContent = parts.join(' · ');
-    pdvHint.className = cls;
+    if (debt) {
+      showGuard(pdvDebt, `<span>Dette non soldée : <strong>${fcfa(debt.reste_du)}</strong> · ${debt.never_returned ? 'aucun paiement depuis le dernier crédit' : `dernier paiement le ${debt.last_retour_date || '—'}`} · retard ${debt.days_overdue} j</span>`, debt.days_overdue >= 3);
+    }
   }
-  if (pdvInput) {
-    pdvInput.addEventListener('input', pdvCheck);
-    pdvInput.addEventListener('focus', loadPdvs, { once: true });
-    if (pdvInput.value) pdvCheck();
-  }
+  pdvInput.addEventListener('input', pdvCheck);
+  pdvInput.addEventListener('focus', loadPdvs, { once: true });
+  if (pdvInput.value) pdvCheck();
 
   /* ---------- Confirmations avant envoi ---------- */
   form.addEventListener('submit', (e) => {
@@ -181,9 +221,11 @@
     if (t.type_op === 'achat_uv' && t.reglement === 'credit' && d && (D.debts || {})[d]) {
       const debt = D.debts[d];
       const ok = window.confirm(
-        `Alerte impayé sur le PDV ${fmtPdv(d)}${debt.responsable ? ` (${debt.responsable})` : ''}.\n\n` +
-          `• Dette non soldée : ${fcfa(debt.reste_du)}\n• Retard : ${debt.days_overdue} jour(s)\n\n` +
-          `Accorder quand même un nouveau crédit de ${fcfa(m)} ?`
+        `Alerte impayé sur le PDV ${fmtPdv(d)}${debt.responsable ? ` (${debt.responsable})` : ''} !\n\n` +
+          `• Dette actuelle non soldée : ${fcfa(debt.reste_du)}\n` +
+          `• Statut : ${debt.never_returned ? 'Aucun retour / paiement depuis le dernier crédit' : `Dernier retour le ${debt.last_retour_date}`}\n` +
+          `• Retard : ${debt.days_overdue} jour(s)\n\n` +
+          `Voulez-vous quand même accorder un nouveau crédit de ${fcfa(m)} ?`
       );
       if (!ok) { e.preventDefault(); return; }
     }
@@ -191,13 +233,16 @@
     const dup = (D.dayOps || []).find(
       (o) => o.id !== D.editingId && o.type_op === t.type_op && o.reglement === t.reglement && Number(o.montant) === m && (o.pdv_numero || '') === d
     );
-    if (dup && !window.confirm(`Doublon possible : une opération identique (${fcfa(m)}${d ? ` · PDV ${fmtPdv(d)}` : ''}) existe déjà à ${dup.heure || '—'}.\n\nL'enregistrer quand même ?`)) {
+    if (dup && !window.confirm(
+      `Doublon potentiel détecté !\nUne opération identique (${fcfa(m)}${d ? ` · PDV ${fmtPdv(d)}` : ''}) existe déjà aujourd'hui à ${dup.heure || '—'}.\n\nVoulez-vous quand même l'enregistrer ?`
+    )) {
       e.preventDefault();
       return;
     }
-    $('submitBtn').disabled = true;
-    $('submitBtn').textContent = 'Enregistrement…';
+    const btn = $('opSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = 'Enregistrement…';
   });
 
-  refresh();
+  selectTile(tileInput.value, false);
 })();

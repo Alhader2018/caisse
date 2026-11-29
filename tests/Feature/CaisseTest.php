@@ -294,7 +294,7 @@ class CaisseTest extends TestCase
             }
         }
 
-        $this->actingAs($this->tdp)->get(route('sessions.fiche', $s))->assertOk()->assertSee('Fiche de caisse');
+        $this->actingAs($this->tdp)->get(route('sessions.fiche', $s))->assertOk()->assertSee('Fiche de session de caisse');
         $this->actingAs($this->tdp)->get(route('pdv.statement', '76000001'))->assertOk();
         $this->actingAs($this->tdp)->get(route('journal', ['export' => 'csv']))->assertOk();
         $this->actingAs($this->tdp2)->get(route('sessions.fiche', $s))->assertForbidden();

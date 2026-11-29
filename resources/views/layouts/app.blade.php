@@ -3,73 +3,120 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#000000">
     <meta name="csrf-token" content="{{ csrf_token() }}">
-    <title>@yield('title', 'Caisse UV') · Caisse UV</title>
-    <link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=1">
+    <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
+    <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=30">
 </head>
 <body>
-<header class="topbar no-print">
-    <div class="topbar-inner">
-        <a class="brand" href="{{ route('home') }}"><span class="brand-mark">UV</span> Caisse UV</a>
+<div class="app-shell">
 
-        <form class="ctx-form" method="post" action="{{ route('context.update') }}">
-            @csrf
-            @if ($authUser->isScoped())
-                <span class="pill">{{ $ctxTdp?->nom ?? 'Aucune tête de pont' }}</span>
-            @else
-                <label class="hidden" for="ctxTdp">Tête de pont</label>
-                <select id="ctxTdp" name="tdp_id" onchange="this.form.submit()" aria-label="Tête de pont">
-                    @forelse ($ctxTdps as $t)
-                        <option value="{{ $t->id }}" @selected($ctxTdp?->id === $t->id)>{{ $t->nom }}</option>
-                    @empty
-                        <option value="">Aucune tête de pont</option>
-                    @endforelse
-                </select>
-            @endif
-            @unless ($authUser->isAgent())
-                <input type="date" name="journee" value="{{ $ctxJournee }}" onchange="this.form.submit()" aria-label="Journée consultée">
-            @endunless
-        </form>
+    <!-- En-tête noir style Orange (barre utilitaire + navigation) -->
+    <div class="orange-header-band no-print">
+        <div class="orange-header-inner">
+            <header id="slimTopbar" class="slim-topbar">
+                <form class="slim-left" method="post" action="{{ route('context.update') }}">
+                    @csrf
+                    <span class="slim-brand">Caisse UV</span>
+                    <span class="slim-sep">|</span>
+                    @unless ($authUser->isAgent())
+                        <input class="slim-control" type="date" name="journee" value="{{ $ctxJournee }}" onchange="this.form.submit()" aria-label="Journée" title="Journée">
+                    @endunless
+                    @if ($authUser->isScoped())
+                        <span class="slim-control" title="Tête de pont">{{ $ctxTdp?->nom ?? 'Aucune tête de pont' }}</span>
+                    @else
+                        <select class="slim-control" name="tdp_id" onchange="this.form.submit()" aria-label="Tête de pont" title="Tête de pont">
+                            @forelse ($ctxTdps as $t)
+                                <option value="{{ $t->id }}" @selected($ctxTdp?->id === $t->id)>{{ $t->nom }}</option>
+                            @empty
+                                <option value="">Aucune tête de pont</option>
+                            @endforelse
+                        </select>
+                    @endif
+                    @if ($ctxOpen)
+                        <a class="slim-session-pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Gérer les sessions">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Ouverte</a>
+                    @elseif ($ctxTodaySession)
+                        <span class="slim-session-pill closed">Journée clôturée</span>
+                    @else
+                        <span class="slim-session-pill closed">Aucune session</span>
+                    @endif
+                </form>
 
-        @if ($ctxOpen)
-            <a class="pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}">Session du {{ $ctxOpen->journeeIso() }} ouverte</a>
-        @elseif ($ctxTodaySession)
-            <span class="pill closed">Journée clôturée</span>
-        @else
-            <span class="pill closed">Aucune session ouverte</span>
-        @endif
+                <div class="slim-right">
+                    <span class="slim-user">{{ $authUser->nom }} · {{ $authUser->roleLabel() }}</span>
+                    <span class="slim-sep">|</span>
+                    @if ($authUser->isAdmin())
+                        <a class="slim-btn" href="{{ route('admin.tdps') }}">Paramètres</a>
+                    @elseif ($authUser->canManage())
+                        <a class="slim-btn" href="{{ route('admin.pdvs') }}">Paramètres</a>
+                    @else
+                        <a class="slim-btn" href="{{ route('account.password') }}">Paramètres</a>
+                    @endif
+                    <button type="button" class="slim-btn" onclick="window.print()">Imprimer</button>
+                    <form class="inline-form" method="post" action="{{ route('logout') }}">@csrf<button type="submit" class="slim-btn">Quitter</button></form>
+                </div>
+            </header>
 
-        <div class="user-box">
-            <span><strong>{{ $authUser->nom }}</strong> <span class="muted">· {{ $authUser->roleLabel() }}</span></span>
-            <a href="{{ route('account.password') }}">Mot de passe</a>
-            <form class="inline-form" method="post" action="{{ route('logout') }}">@csrf<button class="link-btn" type="submit">Déconnexion</button></form>
+            <nav class="main-tabs" role="tablist">
+                <div class="orange-brand-square" title="Caisse UV"><span>UV</span><i aria-hidden="true"></i></div>
+                @foreach ($navTabs as $tab)
+                    <a class="main-tab {{ request()->routeIs($tab['route'], $tab['route'].'.*') ? 'active' : '' }}" href="{{ route($tab['route']) }}" role="tab">
+                        {{ $tab['label'] }}
+                        @if ($tab['count'] > 0)<span class="nav-count-badge">{{ $tab['count'] }}</span>@endif
+                    </a>
+                @endforeach
+                <button id="toggleTopbarBtn" type="button" class="topbar-toggle-btn" title="Masquer / afficher la barre du haut" aria-expanded="true">▲ Masquer</button>
+            </nav>
         </div>
     </div>
-    <nav class="tabs" aria-label="Navigation principale">
-        @foreach ($navTabs as $tab)
-            <a class="tab {{ request()->routeIs($tab['route'].'*') ? 'active' : '' }}" href="{{ route($tab['route']) }}">
-                {{ $tab['label'] }} @if ($tab['count'] > 0)<span class="count">{{ $tab['count'] }}</span>@endif
-            </a>
-        @endforeach
-        @if ($authUser->isAdmin())
-            <a class="tab {{ request()->routeIs('admin.tdps*') ? 'active' : '' }}" href="{{ route('admin.tdps') }}">Têtes de pont</a>
-            <a class="tab {{ request()->routeIs('admin.users*') ? 'active' : '' }}" href="{{ route('admin.users') }}">Utilisateurs</a>
-        @endif
-        @if ($authUser->canManage())
-            <a class="tab {{ request()->routeIs('admin.pdvs*') ? 'active' : '' }}" href="{{ route('admin.pdvs') }}">Annuaire PDV</a>
-        @endif
-        @if ($authUser->isAdmin())
-            <a class="tab {{ request()->routeIs('admin.audit*') ? 'active' : '' }}" href="{{ route('admin.audit') }}">Audit</a>
-        @endif
-    </nav>
-</header>
 
-<main class="page">
-    @include('partials.flash')
-    @yield('content')
-</main>
+    <div class="app-content-wrap">
+        <div class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px">
+            @yield('title') · {{ $ctxTdp?->label() }} · Journée {{ $ctxJournee }} · Imprimé le {{ now()->format('d/m/Y H:i') }}
+        </div>
+        @include('partials.flash')
+        <div class="tab-surface">
+            @yield('content')
+        </div>
+    </div>
+</div>
 
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+(function () {
+  // Masquer / afficher la barre utilitaire du haut (préférence de l'appareil)
+  var bar = document.getElementById('slimTopbar');
+  var btn = document.getElementById('toggleTopbarBtn');
+  function apply(hidden) {
+    bar.classList.toggle('hidden', hidden);
+    btn.classList.toggle('collapsed', hidden);
+    btn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
+    btn.textContent = hidden ? '▼ Barre' : '▲ Masquer';
+  }
+  var saved = false;
+  try { saved = localStorage.getItem('caisse_hide_topbar') === '1'; } catch (e) {}
+  apply(saved);
+  btn.addEventListener('click', function () {
+    var next = !bar.classList.contains('hidden');
+    try { localStorage.setItem('caisse_hide_topbar', next ? '1' : '0'); } catch (e) {}
+    apply(next);
+  });
+
+  // Message de confirmation (toast), comme dans l'application d'origine
+  window.showToast = function (msg, type) {
+    var el = document.getElementById('toast');
+    el.textContent = msg;
+    el.className = 'toast show ' + (type === 'error' ? 'error' : '');
+    clearTimeout(window.__toastTimer);
+    window.__toastTimer = setTimeout(function () { el.className = 'toast'; }, 3600);
+  };
+  @if (session('success'))
+    window.showToast(@json(session('success')));
+  @endif
+})();
+</script>
 @stack('scripts')
 </body>
 </html>

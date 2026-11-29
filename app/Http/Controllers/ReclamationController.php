@@ -27,6 +27,13 @@ class ReclamationController extends Controller
             'resolues' => $all->reject->isActive(),
             default => $active,
         };
+        $search = mb_strtolower(trim((string) $request->query('q', '')));
+        if ($search !== '') {
+            $list = $list->filter(fn ($r) => str_contains(mb_strtolower(implode(' ', [
+                $r->numero_dossier, $r->pdv_numero, $r->contact_nom, Caisse::REC_CATEGORIES[$r->categorie] ?? '', $r->reference_op, $r->description, $r->resolution_note,
+            ])), $search));
+        }
+        $list = $list->values();
 
         if ($request->query('export') === 'csv') {
             return response()->streamDownload(function () use ($list) {
@@ -98,12 +105,25 @@ class ReclamationController extends Controller
         $op = $opId ? Operation::where('tete_de_pont_id', $tdp->id)->find($opId) : null;
         $journee = Context::journee($user);
 
+        $statut = (string) $request->input('statut', 'ouverte');
+        if (!isset(Caisse::REC_STATUTS[$statut])) {
+            $statut = 'ouverte';
+        }
+        $closing = in_array($statut, ['resolue', 'rejetee'], true);
+        $note = trim((string) $request->input('resolution_note', ''));
+        if ($closing && mb_strlen($note) < 3) {
+            throw new CaisseException('Indiquez la note de résolution pour une réclamation résolue ou rejetée.');
+        }
+
         $rec = Reclamation::create($f + [
             'numero_dossier' => 'REC-' . str_replace('-', '', $journee) . '-' . strtoupper(Str::random(4)),
             'tete_de_pont_id' => $tdp->id,
             'journee' => $op?->journeeIso() ?? $journee,
             'operation_id' => $op?->id,
-            'statut' => 'ouverte',
+            'statut' => $statut,
+            'resolution_note' => $note !== '' ? $note : null,
+            'resolved_by' => $closing ? $user->id : null,
+            'resolved_at' => $closing ? now() : null,
             'created_by' => $user->id,
         ]);
         AuditLog::record($user, 'reclamation.create', 'reclamation', $rec->id,
