@@ -1,0 +1,85 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Operation;
+use App\Support\Caisse;
+use App\Support\Context;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
+
+class JournalController extends Controller
+{
+    public function index(Request $request)
+    {
+        $user = $request->user();
+        $tdp = Context::tdp($user);
+        $journee = Context::journee($user);
+
+        $from = $request->query('from') ?: $journee;
+        $to = $request->query('to') ?: $from;
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $from > $to) {
+            $from = $to = $journee;
+        }
+        if ($user->isAgent()) {
+            $from = $to = $journee;
+        }
+        $statut = (string) $request->query('statut', 'all');
+        $q = trim((string) $request->query('q', ''));
+        $hFrom = (string) $request->query('h_from', '');
+        $hTo = (string) $request->query('h_to', '');
+
+        $base = Operation::with(['session', 'pdv', 'createdBy', 'validatedBy'])
+            ->where('tete_de_pont_id', $tdp?->id ?? 0)
+            ->whereDate('journee', '>=', $from)->whereDate('journee', '<=', $to);
+        if ($hFrom !== '') {
+            $base->where('heure', '>=', $hFrom);
+        }
+        if ($hTo !== '') {
+            $base->where('heure', '<=', $hTo);
+        }
+
+        $all = $base->orderBy('journee')->orderBy('heure')->orderBy('id')->limit(5000)->get();
+        if ($q !== '') {
+            $needle = mb_strtolower($q);
+            $all = $all->filter(function (Operation $o) use ($needle) {
+                $hay = mb_strtolower(implode(' ', [
+                    $o->heure, $o->fullLabel(), $o->reglementLabel(), $o->pdv_numero, $o->pdv?->responsable,
+                    $o->compte_libelle, $o->reference_op, $o->commentaire, (string) $o->montant,
+                ]));
+                return str_contains($hay, $needle);
+            })->values();
+        }
+        $counts = [
+            'all' => $all->count(),
+            'en_attente' => $all->where('statut', 'en_attente')->count(),
+            'validee' => $all->where('statut', 'validee')->count(),
+            'annulee' => $all->where('statut', 'annulee')->count(),
+        ];
+        $rows = $statut === 'all' ? $all : $all->where('statut', $statut)->values();
+
+        if ($request->query('export') === 'csv') {
+            return $this->csv($rows, $tdp?->code ?? 'tdp', $from, $to);
+        }
+
+        return view('journal.index', compact('tdp', 'rows', 'counts', 'from', 'to', 'statut', 'q', 'hFrom', 'hTo'));
+    }
+
+    private function csv($rows, string $code, string $from, string $to): StreamedResponse
+    {
+        $name = "journal_{$code}_{$from}" . ($from !== $to ? "_{$to}" : '') . '.csv';
+        return response()->streamDownload(function () use ($rows) {
+            $out = fopen('php://output', 'w');
+            fwrite($out, "\xEF\xBB\xBF");
+            fputcsv($out, ['Date', 'Heure', 'Statut', 'Opération', 'Règlement', 'PDV / compte', 'Responsable', 'Montant', 'Référence', 'Commentaire', 'Saisi par', 'Validé par', 'Motif annulation'], ';');
+            foreach ($rows as $o) {
+                fputcsv($out, [
+                    $o->journeeIso(), $o->heure, Caisse::OP_STATUTS[$o->statut]['label'] ?? $o->statut, $o->fullLabel(),
+                    $o->reglementLabel(), $o->pdv_numero ?: $o->compte_libelle, $o->pdv?->responsable, $o->montant,
+                    $o->reference_op, $o->commentaire, $o->createdBy?->nom, $o->validatedBy?->nom, $o->motif_annulation,
+                ], ';');
+            }
+            fclose($out);
+        }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+}

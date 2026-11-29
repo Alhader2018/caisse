@@ -1,0 +1,100 @@
+<?php
+
+use App\Http\Controllers\AccountController;
+use App\Http\Controllers\Admin\AuditController;
+use App\Http\Controllers\Admin\PdvController;
+use App\Http\Controllers\Admin\TdpController;
+use App\Http\Controllers\Admin\UserController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\BilanController;
+use App\Http\Controllers\ContextController;
+use App\Http\Controllers\DashboardController;
+use App\Http\Controllers\JournalController;
+use App\Http\Controllers\OperationController;
+use App\Http\Controllers\PdvAccountController;
+use App\Http\Controllers\RapprochementController;
+use App\Http\Controllers\ReclamationController;
+use App\Http\Controllers\SaisieController;
+use App\Http\Controllers\SessionController;
+use App\Http\Controllers\ValidationController;
+use App\Support\Caisse;
+use Illuminate\Support\Facades\Route;
+
+Route::middleware('guest')->group(function () {
+    Route::get('/connexion', [AuthController::class, 'show'])->name('login');
+    Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
+});
+
+Route::middleware(['auth', 'role'])->group(function () {
+    Route::get('/', fn () => redirect()->route(Caisse::defaultRouteForRole(auth()->user()->role)))->name('home');
+    Route::post('/deconnexion', [AuthController::class, 'logout'])->name('logout');
+    Route::post('/contexte', [ContextController::class, 'update'])->name('context.update');
+
+    Route::get('/compte/mot-de-passe', [AccountController::class, 'edit'])->name('account.password');
+    Route::put('/compte/mot-de-passe', [AccountController::class, 'update'])->name('account.password.update');
+
+    Route::get('/pdvs.json', [PdvController::class, 'lookup'])->name('pdvs.lookup');
+
+    // Saisie (agent, tête de pont, admin)
+    Route::middleware('role:admin,tete_de_pont,agent_saisie')->group(function () {
+        Route::get('/saisie', [SaisieController::class, 'index'])->name('saisie');
+        Route::post('/operations', [OperationController::class, 'store'])->name('operations.store');
+        Route::put('/operations/{operation}', [OperationController::class, 'update'])->name('operations.update');
+        Route::delete('/operations/{operation}', [OperationController::class, 'destroy'])->name('operations.destroy');
+    });
+
+    Route::get('/journal', [JournalController::class, 'index'])->name('journal');
+
+    // Tête de pont et admin : validation, sessions, rapprochement
+    Route::middleware('role:admin,tete_de_pont')->group(function () {
+        Route::get('/validation', [ValidationController::class, 'index'])->name('validation');
+        Route::post('/operations/{operation}/valider', [OperationController::class, 'validateOp'])->name('operations.validate');
+        Route::post('/operations/{operation}/annuler', [OperationController::class, 'cancel'])->name('operations.cancel');
+
+        Route::post('/sessions/ouvrir', [SessionController::class, 'open'])->name('sessions.open');
+        Route::post('/sessions/{session}/cloturer', [SessionController::class, 'close'])->name('sessions.close');
+    });
+
+    Route::middleware('role:admin,tete_de_pont,consulter')->group(function () {
+        Route::get('/sessions', [SessionController::class, 'index'])->name('sessions');
+        Route::get('/sessions/{session}/fiche', [SessionController::class, 'fiche'])->name('sessions.fiche');
+        Route::get('/pdv', [PdvAccountController::class, 'index'])->name('pdv');
+        Route::get('/pdv/{numero}/releve', [PdvAccountController::class, 'statement'])->name('pdv.statement');
+        Route::get('/reclamations', [ReclamationController::class, 'index'])->name('reclamations');
+        Route::get('/reclamations/{reclamation}/fiche', [ReclamationController::class, 'fiche'])->name('reclamations.fiche');
+        Route::get('/bilan', [BilanController::class, 'index'])->name('bilan');
+    });
+
+    Route::middleware('role:admin,tete_de_pont')->group(function () {
+        Route::post('/reclamations', [ReclamationController::class, 'store'])->name('reclamations.store');
+        Route::put('/reclamations/{reclamation}', [ReclamationController::class, 'update'])->name('reclamations.update');
+    });
+
+    Route::middleware('role:admin')->group(function () {
+        Route::get('/rapprochement', [RapprochementController::class, 'index'])->name('rapprochement');
+        Route::get('/rapprochement/operations.json', [RapprochementController::class, 'operations'])->name('rapprochement.operations');
+    });
+
+    Route::middleware('role:admin,consulter')->group(function () {
+        Route::get('/tableau-de-bord', [DashboardController::class, 'index'])->name('tableau');
+    });
+
+    // Administration
+    Route::middleware('role:admin')->prefix('admin')->name('admin.')->group(function () {
+        Route::get('/tetes-de-pont', [TdpController::class, 'index'])->name('tdps');
+        Route::post('/tetes-de-pont', [TdpController::class, 'store'])->name('tdps.store');
+        Route::put('/tetes-de-pont/{tdp}', [TdpController::class, 'update'])->name('tdps.update');
+
+        Route::get('/utilisateurs', [UserController::class, 'index'])->name('users');
+        Route::post('/utilisateurs', [UserController::class, 'store'])->name('users.store');
+        Route::put('/utilisateurs/{user}', [UserController::class, 'update'])->name('users.update');
+
+        Route::get('/journal-audit', [AuditController::class, 'index'])->name('audit');
+    });
+
+    Route::middleware('role:admin,tete_de_pont')->prefix('admin')->name('admin.')->group(function () {
+        Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');
+        Route::post('/pdvs', [PdvController::class, 'store'])->name('pdvs.store');
+        Route::post('/pdvs/import', [PdvController::class, 'import'])->name('pdvs.import');
+    });
+});

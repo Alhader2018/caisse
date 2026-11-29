@@ -1,87 +1,100 @@
-# Caisse UV de la tête de pont
+# Caisse UV de la tête de pont — version Laravel
 
-Application web progressive (**PWA**) fonctionnant **100 % hors ligne** (IndexedDB + Service Worker) avec **synchronisation bidirectionnelle** vers **PostgreSQL** sur hébergement **cPanel** (PHP 8+, sans Node.js ni étape de build).
+Application web de gestion de la caisse d'une tête de pont : espèces, stock d'UV, dettes des points de vente (PDV).
+Version **Laravel 12** (PHP 8.2+, PostgreSQL), **sans mode hors ligne** : chaque saisie est enregistrée directement sur le serveur.
 
-## Fonctionnalités
+## Règles de gestion appliquées par le serveur
 
-- **Saisie rapide des opérations** : achat d'UV (espèces ou crédit), retour d'UV (espèces ou règlement de dette en UV), règlement de dette en espèces, envoi annulé (doublon), approvisionnement UV, versement banque / apport espèces.
-- **Calculs automatiques instantanés** : Caisse théorique (espèces), Stock d'UV théorique, Crédit accordé aux PDV ce jour, et écarts de fermeture.
-- **Clôture de journée** : fond de caisse, espèces comptées, stock UV du matin, solde UV opérateur à la fermeture — sauvegardés automatiquement à la sortie du champ (`blur`).
-- **Comptes des PDV** : calcul multi-têtes de pont (jusqu'à 62 jours) selon la formule :
-  `Dette = UV reçues − envois annulés (doublons) − payé en espèces − payé en UV`, avec export CSV.
-- **Rapprochement opérateur (`.xlsx` / `.csv`)** : lecture **100 % locale** sur l'appareil (aucun envoi serveur), sélection automatique de l'onglet correspondant à la tête de pont, détection des opérations manquantes et ajout en 1 clic au journal.
-- **Hors ligne & Synchronisation** : toutes les saisies sont stockées localement dans IndexedDB et placées en file d'attente ; elles se synchronisent automatiquement dès que la connexion revient (ou sur clic sur « Synchroniser »).
-- **Paramètres dynamiques** : gestion des Têtes de pont, de l'annuaire PDV (avec import Excel/CSV) et des comptes utilisateurs (rôles `admin` et `caissier`).
-- **Impression propre** : mise en page dédiée (`Aperçu avant impression`).
+- **Une seule session par jour** et par tête de pont. La clôture du soir est **définitive**.
+- **Écart de report** : à l'ouverture, le solde saisi est comparé à la clôture comptée de la veille ; tout écart exige un motif.
+- **L'agent de saisie** enregistre, la **tête de pont valide** ; seules les opérations validées comptent dans la caisse.
+- **Soldes jamais négatifs** (espèces et UV), y compris en tenant compte des saisies en attente de l'agent.
+- **Clôture** impossible tant qu'il reste des opérations en attente ; théorique et écarts **calculés par le serveur** ; tout écart doit être expliqué.
+- **Journée clôturée = verrouillée** : ni modification, ni suppression, ni annulation. Les corrections se font par une opération dans la session ouverte.
+- **Journal d'audit** de toutes les actions sensibles.
 
----
+## Modules
 
-## Déploiement sur cPanel + PostgreSQL (5 minutes)
+Saisie (10 types d'opérations), journal (filtres, export CSV), validation, sessions (ouverture, clôture, fiche imprimable),
+comptes PDV (dettes, retards, relevé), rapprochement opérateur (.xlsx/.csv lu dans le navigateur), réclamations,
+bilan crédit/débit, tableau de bord (écarts cumulés), administration (têtes de pont, utilisateurs, annuaire PDV avec import, audit).
 
-### 1. Créer la base PostgreSQL dans cPanel
-1. Ouvrez **cPanel → PostgreSQL Databases**.
-2. Créez une base de données (ex. `votreuser_caisse_uv`).
-3. Créez un utilisateur PostgreSQL avec un mot de passe fort.
-4. Associez l'utilisateur à la base avec **tous les privilèges (ALL PRIVILEGES)**.
-
-### 2. Vérifier PHP 8+ et l'extension `pdo_pgsql`
-1. Dans **cPanel → Select PHP Version** (ou *MultiPHP Manager*), choisissez **PHP 8.1, 8.2 ou 8.3**.
-2. Dans l'onglet **Extensions**, vérifiez que **`pdo_pgsql`** (et `pgsql`, `json`, `mbstring`) sont bien cochées.
-
-### 3. Envoyer les fichiers sur cPanel
-1. Envoyez tout le contenu de ce dossier dans `public_html/` (ou dans un sous-domaine, ex. `caisse.votredomaine.com`) via le **Gestionnaire de fichiers cPanel** ou FTP/SFTP.
-2. Assurez-vous que le fichier `.htaccess` est bien présent à la racine du dossier (dans le Gestionnaire de fichiers cPanel, cochez *Afficher les fichiers masqués / Show Hidden Files*).
-3. Activez **HTTPS (SSL / AutoSSL)** sur votre domaine dans cPanel (**obligatoire** pour le Service Worker et l'installation PWA hors ligne).
-
-### 4. Configurer la connexion PostgreSQL
-1. Dupliquez `api/config.example.php` en **`api/config.local.php`**.
-2. Modifiez `api/config.local.php` avec vos paramètres cPanel :
-   ```php
-   return [
-       'db' => [
-           'host'    => '127.0.0.1',
-           'port'    => '5432',
-           'name'    => 'votreuser_caisse_uv',
-           'user'    => 'votreuser_dbuser',
-           'pass'    => 'VOTRE_MOT_DE_PASSE_DB',
-           'sslmode' => 'prefer',
-       ],
-       'app_secret'     => 'METTEZ_ICI_UNE_LONGUE_CHAINE_ALEATOIRE_64_CARACTERES',
-       'token_ttl_days' => 30,
-       'timezone'       => 'Africa/Bamako',
-       'debug'          => false,
-       'setup_key'      => 'UNE-CLE-TEMPORAIRE-POUR-INSTALLER',
-   ];
-   ```
-   *(Le fichier `.htaccess` bloque automatiquement l'accès HTTP direct à `config.local.php` et au dossier `database/`.)*
-
-### 5. Créer les tables et le premier compte Administrateur
-- **Méthode rapide (navigateur)** :
-  1. Ouvrez `https://votredomaine.com/scripts/setup.php`
-  2. Saisissez votre `setup_key`, choisissez l'identifiant et le mot de passe du compte administrateur, puis validez.
-  3. **Important sécurité** : supprimez `scripts/setup.php` juste après l'installation !
-- **Méthode recommandée en production (Terminal cPanel / SSH)** : crée les tables et **uniquement** le compte administrateur (aucun compte de démonstration). Un mot de passe fort est généré et affiché une seule fois.
-  ```bash
-  cd ~/public_html
-  php scripts/seed_admin.php admin "Prénom Nom"
-  # Réinitialiser plus tard le mot de passe admin :
-  php scripts/seed_admin.php admin "Prénom Nom" --reset
-  ```
-  Les comptes tête de pont et agents de saisie se créent ensuite dans l'application (Paramètres → Utilisateurs).
-
-### 6. Utiliser hors ligne (Installation PWA)
-1. Connectez-vous une première fois en ligne avec votre compte.
-2. Sur Android (Chrome) ou PC (Chrome / Edge), cliquez sur **« Installer l'application »** dans la barre d'adresse.
-3. L'application s'ouvre désormais même sans connexion internet, enregistre chaque opération localement et synchronise tout vers PostgreSQL au retour du réseau.
+Profils : **Administrateur**, **Tête de pont**, **Agent de saisie**, **Consultation** (lecture seule).
 
 ---
 
-## Architecture technique
+## Mise en production sur cPanel
 
-| Couche | Fichiers | Rôle |
-| --- | --- | --- |
-| Base PostgreSQL | `database/schema.sql` | Tables `users`, `tetes_de_pont`, `pdvs`, `operations`, `clotures`, `user_tokens` + index |
-| API PHP 8 | `api/*.php`, `.htaccess` | Auth par jeton Bearer HMAC, endpoint `/api/sync` transactionnel idempotent, rapports PDV, admin |
-| Stockage hors ligne | `js/db.js`, `js/sync.js`, `sw.js` | IndexedDB + file de synchronisation FIFO + Cache-First Service Worker |
-| Métier & Excel | `js/calc.js`, `js/xlsx-reader.js`, `js/reconcile.js` | Calculs caisse/UV/dettes PDV + lecteur `.xlsx`/`.csv` natif sans dépendance |
-| Interface PWA | `index.html`, `css/app.css`, `js/app.js`, `js/settings.js` | Interface responsive + feuille de style `@media print` |
+### 1. Préparer l'hébergement
+1. **PostgreSQL Databases** : créez la base et l'utilisateur, puis *Add User to Database* avec **ALL PRIVILEGES**.
+   Les noms complets ont le préfixe de votre compte (ex. `moncompte_caisse`).
+2. **Select PHP Version** : PHP **8.2 ou plus**, extensions `pdo_pgsql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`, `fileinfo`, `bcmath`.
+3. **SSL/TLS** : activez le HTTPS.
+
+### 2. Récupérer le code (Terminal cPanel)
+```bash
+cd ~
+git clone -b laravel https://github.com/Alhader2018/caisse.git caisse-app
+cd caisse-app
+composer install --no-dev --optimize-autoloader
+```
+Sans la commande `composer` sur le serveur :
+```bash
+curl -sS https://getcomposer.org/installer | php
+php composer.phar install --no-dev --optimize-autoloader
+```
+
+### 3. Faire pointer le domaine sur `public/`
+cPanel → **Domaines** → `caisse.mondomaine.com` → **Document Root** : `caisse-app/public`.
+(Si ce n'est pas possible, le `.htaccess` à la racine redirige vers `public/` et bloque les fichiers internes.)
+
+### 4. Configurer
+```bash
+cp .env.example .env
+nano .env            # APP_URL, DB_DATABASE, DB_USERNAME, DB_PASSWORD (avec le préfixe cPanel)
+php artisan key:generate
+chmod -R 775 storage bootstrap/cache
+```
+
+### 5. Créer les tables et le compte administrateur
+```bash
+php artisan migrate --force
+php artisan caisse:admin admin "Prénom Nom"
+```
+Le mot de passe de l'admin est **affiché une seule fois** : notez-le, puis changez-le après la première connexion.
+Si la base ne répond pas, la commande affiche la cause exacte (mot de passe, préfixe, droits, hôte).
+
+### 6. Optimiser
+```bash
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+```
+
+### 7. Premiers pas dans l'application
+1. **Têtes de pont** : créez vos têtes de pont (code, nom, n° SIM, onglet du fichier opérateur).
+2. **Utilisateurs** : créez les comptes tête de pont et agents de saisie (rattachés à une tête de pont).
+3. **Annuaire PDV** : importez votre liste de PDV depuis Excel/CSV.
+4. La tête de pont ouvre la session du jour, l'agent saisit, la tête de pont valide puis clôture le soir.
+
+### Mettre à jour plus tard
+```bash
+cd ~/caisse-app
+git pull
+composer install --no-dev --optimize-autoloader
+php artisan migrate --force
+php artisan config:cache && php artisan route:cache && php artisan view:cache
+```
+
+---
+
+## Développement local
+
+```bash
+composer install
+cp .env.example .env     # puis DB_CONNECTION=sqlite, APP_ENV=local, APP_DEBUG=true
+php artisan key:generate
+php artisan migrate --seed   # comptes de démo : admin, tdp, tdp2, agent, consulter / test1234
+php artisan serve
+```
+Tests : `php artisan test` (règles de caisse, verrous, droits par profil, pages).

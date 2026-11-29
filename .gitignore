@@ -1,20 +1,28 @@
-# Secrets & configuration locale (ne jamais versionner)
-api/config.local.php
-.env
-
-# Bases de données locales de test
-database/*.sqlite
-database/*.sqlite-journal
-database/*.db
-
-# Journaux / temporaires
 *.log
-tmp/
-.cache/
-
-# Éditeurs / OS
-.vscode/
-.idea/
 .DS_Store
+.env
+.env.backup
+.env.production
+.phpactor.json
+.phpunit.result.cache
+/.fleet
+/.idea
+/.nova
+/.phpunit.cache
+/.vscode
+/.zed
+/auth.json
+/node_modules
+/public/build
+/public/hot
+/public/storage
+/storage/*.key
+/storage/pail
+/vendor
+Homestead.json
+Homestead.yaml
 Thumbs.db
-desktop.ini
+
+# Restes locaux de l ancienne version (non versionnés)
+/api/
+/database/local_test.sqlite

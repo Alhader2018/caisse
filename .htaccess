@@ -1,55 +1,21 @@
 # ============================================================================
-# Caisse UV de la tête de pont — Configuration Apache / cPanel
+# Filet de sécurité si le dossier racine du (sous-)domaine ne pointe PAS sur /public.
+# Recommandé : dans cPanel → Domaines, faire pointer le document root sur .../public.
 # ============================================================================
-
 Options -Indexes
-DirectoryIndex index.html
-
-<IfModule mod_mime.c>
-    AddType application/manifest+json .webmanifest
-    AddType application/javascript .js .mjs
-    AddType image/svg+xml .svg
-</IfModule>
-
-<IfModule mod_headers.c>
-    Header set X-Content-Type-Options "nosniff"
-    Header set X-Frame-Options "SAMEORIGIN"
-    Header set Referrer-Policy "strict-origin-when-cross-origin"
-    <FilesMatch "^sw\.js$">
-        Header set Cache-Control "no-cache, no-store, must-revalidate"
-    </FilesMatch>
-</IfModule>
-
-# Bloquer tout accès direct aux fichiers sensibles
-<FilesMatch "(^config(\.local|\.example)?\.php$|\.sql$|\.md$|\.env$)">
-    <IfModule mod_authz_core.c>
-        Require all denied
-    </IfModule>
-    <IfModule !mod_authz_core.c>
-        Order allow,deny
-        Deny from all
-    </IfModule>
-</FilesMatch>
 
 <IfModule mod_rewrite.c>
     RewriteEngine On
 
-    # Préserver l'en-tête Authorization sur PHP-FPM / CGI / cPanel
-    RewriteCond %{HTTP:Authorization} ^(.*)
-    RewriteRule .* - [E=HTTP_AUTHORIZATION:%1]
+    # Laisser passer la validation SSL de cPanel (AutoSSL)
+    RewriteRule ^\.well-known/ - [L]
 
-    # Bloquer l'accès direct au dossier database/
-    RewriteRule ^database/ - [F,L]
+    # Jamais de fichiers cachés ni de dossiers internes (.env, .git, vendor, storage…)
+    RewriteRule (^|/)\. - [F,L]
+    RewriteRule ^(app|bootstrap|config|database|resources|routes|storage|tests|vendor)(/|$) - [F,L]
+    RewriteRule ^(artisan|composer\.(json|lock)|phpunit\.xml|README\.md)$ - [F,L]
 
-    # Bloquer les scripts de maintenance (seed, tests, routeur local) depuis le web.
-    # Seul setup.php reste joignable (protégé par setup_key) : supprimez-le après installation.
-    RewriteRule ^scripts/(?!setup\.php$) - [F,L]
-
-    # Bloquer le dépôt git et le fichier de déploiement cPanel s'ils sont copiés
-    RewriteRule (^|/)\.git(/|$) - [F,L]
-    RewriteRule ^\.cpanel\.yml$ - [F,L]
-
-    # Routage propre /api/... -> api/index.php
-    RewriteCond %{REQUEST_FILENAME} !-f
-    RewriteRule ^api/(.*)$ api/index.php?route=$1 [QSA,L]
+    # Tout le reste est servi depuis public/
+    RewriteCond %{REQUEST_URI} !^/public/
+    RewriteRule ^(.*)$ public/$1 [L]
 </IfModule>
