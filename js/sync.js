@@ -105,6 +105,7 @@ export async function syncNow({ silent = false, onDataChanged = null } = {}) {
 
     await applySyncResponse({
       appliedSeqs: res.applied_seqs || [],
+      rejected: res.rejected || [],
       changes: res.changes || {},
       serverTime: res.server_time || null,
     });
@@ -123,6 +124,9 @@ export async function syncNow({ silent = false, onDataChanged = null } = {}) {
       remaining > 0
         ? `Synchronisé à ${timeStr} (${remaining} en attente)`
         : `Registre partagé synchronisé · ${timeStr}`;
+    if (state.rejected.length > 0) {
+      state.message += ` · ${state.rejected.length} modification${state.rejected.length > 1 ? 's' : ''} refusée${state.rejected.length > 1 ? 's' : ''} par le serveur`;
+    }
 
     syncing = false;
     notify();

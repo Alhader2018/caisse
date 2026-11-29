@@ -24,7 +24,8 @@ if ($isCli) {
         fwrite(STDERR, "Usage: php scripts/setup.php <username> <nom> <password(min 6)>\n");
         exit(1);
     }
-    echo run_installation(db(), $username, $nom, $password) . "\n";
+    // Aucun compte de démonstration en ligne de commande (production).
+    echo run_installation(db(), $username, $nom, $password, false) . "\n";
     exit(0);
 }
 
@@ -58,8 +59,9 @@ $form = [
     'setup_key' => (string) ($_POST['setup_key'] ?? $_GET['key'] ?? ''),
     'username'  => strtolower(clean_str($_POST['username'] ?? 'admin', 64)),
     'nom'       => clean_str($_POST['nom'] ?? 'Mamadou Diallo', 120),
-    'seed_defaults' => isset($_POST['seed_defaults']) || $_SERVER['REQUEST_METHOD'] !== 'POST',
-    'default_pass'  => (string) ($_POST['default_pass'] ?? 'Caisse2026!'),
+    // Comptes de démonstration désactivés par défaut : ne jamais les créer en production.
+    'seed_defaults' => isset($_POST['seed_defaults']),
+    'default_pass'  => (string) ($_POST['default_pass'] ?? ''),
 ];
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
@@ -186,7 +188,7 @@ if ($message === '') {
         . '<hr>'
         . '<label style="display:flex;align-items:center;gap:8px;cursor:pointer">'
         . '<input type="checkbox" name="seed_defaults" value="1" style="width:auto"' . ($form['seed_defaults'] ? ' checked' : '') . '>'
-        . 'Créer aussi les comptes par défaut (tdp, tdp2, agent, agent2)'
+        . 'Créer aussi les comptes de démonstration (tdp, tdp2, agent, agent2) — test uniquement, pas en production'
         . '</label>'
         . '<label>Mot de passe provisoire des comptes par défaut</label>'
         . '<input type="text" name="default_pass" value="' . $h($form['default_pass']) . '" minlength="6">'
@@ -202,8 +204,8 @@ function run_installation(
     string $username,
     string $nom,
     string $password,
-    bool $seedDefaults = true,
-    string $defaultPass = 'Caisse2026!'
+    bool $seedDefaults = false,
+    string $defaultPass = ''
 ): string {
     $schemaPath = __DIR__ . '/../database/schema.sql';
     $sql = file_get_contents($schemaPath);

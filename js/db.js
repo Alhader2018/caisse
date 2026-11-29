@@ -176,6 +176,10 @@ export async function getSessionsForTdp(teteDePontId) {
   );
 }
 
+function numOrNull(v) {
+  return v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+}
+
 export async function saveSessionLocal(sessionInput) {
   const now = new Date().toISOString();
   const session = {
@@ -216,6 +220,12 @@ export async function saveSessionLocal(sessionInput) {
         ? Number(sessionInput.ecart_uv)
         : null,
     note: String(sessionInput.note || '').trim(),
+    previous_session_id: sessionInput.previous_session_id || null,
+    report_ref_especes: numOrNull(sessionInput.report_ref_especes),
+    report_ref_uv: numOrNull(sessionInput.report_ref_uv),
+    ecart_report_especes: numOrNull(sessionInput.ecart_report_especes),
+    ecart_report_uv: numOrNull(sessionInput.ecart_report_uv),
+    motif_report: String(sessionInput.motif_report || '').trim(),
     updated_at: now,
     _sync_status: 'pending',
   };
@@ -499,15 +509,45 @@ export async function saveTeteDePontLocal(tdpInput) {
   return tdp;
 }
 
+const ENTITY_STORES = {
+  operation: 'operations',
+  session: 'sessions',
+  cloture: 'clotures',
+  reclamation: 'reclamations',
+  pdv: 'pdvs',
+  tete_de_pont: 'tetes_de_pont',
+};
+
+const REJECTIONS_META_KEY = 'sync_rejections';
+
 /**
  * Applique les retours d'une synchronisation serveur sans écraser les éléments
  * encore en attente dans sync_queue.
+ *
+ * Mutations refusées (`rejected`) :
+ *  - retirées de la file (sinon renvoyées indéfiniment) ;
+ *  - si le serveur renvoie sa version officielle (`server_version`), elle est rétablie localement ;
+ *  - sinon (élément jamais accepté), la version locale est marquée « rejected » et exclue des calculs ;
+ *  - chaque refus est journalisé dans meta.sync_rejections pour être affiché à l'utilisateur.
  */
-export async function applySyncResponse({ appliedSeqs = [], changes = {}, serverTime = null }) {
+export async function applySyncResponse({ appliedSeqs = [], rejected = [], changes = {}, serverTime = null }) {
+  const previousRejections = (await getMeta(REJECTIONS_META_KEY, [])) || [];
   const pendingBefore = await getPendingQueue();
   const appliedSet = new Set(appliedSeqs);
+  const queueBySeq = new Map(pendingBefore.map((q) => [q.seq, q]));
+  const rejectedItems = (rejected || [])
+    .filter((r) => r && r.seq !== null && r.seq !== undefined && queueBySeq.has(r.seq))
+    .map((r) => ({ ...r, queueItem: queueBySeq.get(r.seq) }));
+  const rejectedSet = new Set(rejectedItems.map((r) => r.seq));
+
+  // Les éléments refusés restent protégés de l'écrasement serveur pendant ce tour :
+  // la version locale (marquée « refusée ») est conservée pour que l'utilisateur décide.
   const remaining = pendingBefore.filter((q) => !appliedSet.has(q.seq));
   const pendingEntityKeys = new Set(remaining.map((q) => `${q.entity}:${q.entity_id}`));
+  // Une entité encore en file (non refusée) ne doit pas être marquée refusée par une ancienne mutation.
+  const stillQueuedKeys = new Set(
+    remaining.filter((q) => !rejectedSet.has(q.seq)).map((q) => `${q.entity}:${q.entity_id}`)
+  );
 
   await txRun(
     ['tetes_de_pont', 'pdvs', 'operations', 'clotures', 'sessions', 'reclamations', 'sync_queue', 'meta'],
@@ -515,6 +555,75 @@ export async function applySyncResponse({ appliedSeqs = [], changes = {}, server
     ([tdpStore, pdvStore, opStore, cloStore, sesStore, recStore, qStore, metaStore]) => {
       for (const seq of appliedSeqs) {
         qStore.delete(seq);
+      }
+
+      const storeByName = {
+        operations: opStore,
+        sessions: sesStore,
+        clotures: cloStore,
+        reclamations: recStore,
+        pdvs: pdvStore,
+        tetes_de_pont: tdpStore,
+      };
+      const nowIso = new Date().toISOString();
+      const newRejections = [];
+      for (const r of rejectedItems) {
+        qStore.delete(r.seq);
+        const q = r.queueItem;
+        const errorText = String(r.error || 'Refusé par le serveur');
+        const restored = Boolean(r.server_version && typeof r.server_version === 'object');
+        newRejections.push({
+          uid: `${q.seq}-${Date.now()}`,
+          entity: q.entity,
+          key: q.entity_id,
+          action: q.action || 'upsert',
+          error: errorText,
+          at: nowIso,
+          restored,
+          payload: q.payload || null,
+        });
+
+        const keyStr = `${q.entity}:${q.entity_id}`;
+        if (stillQueuedKeys.has(keyStr)) continue; // une modification plus récente est encore en file
+        const store = storeByName[ENTITY_STORES[q.entity]];
+        if (!store || q.entity_id === undefined || q.entity_id === null) continue;
+
+        if (restored) {
+          const sv = r.server_version;
+          store.put({
+            ...sv,
+            ...(q.entity === 'operation'
+              ? {
+                  session_id: sv.session_id || null,
+                  pdv_numero: sv.pdv_numero || '',
+                  compte_libelle: sv.compte_libelle || '',
+                  reference_op: sv.reference_op || '',
+                  commentaire: sv.commentaire || '',
+                  created_by_name: sv.created_by_name || '',
+                  validated_by_name: sv.validated_by_name || '',
+                }
+              : {}),
+            _sync_status: 'synced',
+          });
+        } else {
+          const getReq = store.get(q.entity_id);
+          getReq.onsuccess = () => {
+            const current = getReq.result;
+            if (!current) return;
+            store.put({
+              ...current,
+              _sync_status: 'rejected',
+              _sync_error: errorText,
+              _sync_rejected_at: nowIso,
+            });
+          };
+        }
+      }
+      if (newRejections.length > 0) {
+        metaStore.put({
+          key: REJECTIONS_META_KEY,
+          value: [...newRejections, ...previousRejections].slice(0, 200),
+        });
       }
 
       for (const tdp of changes.tetes_de_pont || []) {
@@ -570,6 +679,66 @@ export async function applySyncResponse({ appliedSeqs = [], changes = {}, server
       }
     }
   );
+}
+
+/**
+ * Refus de synchronisation non encore traités par l'utilisateur,
+ * avec l'état local actuel de chaque élément (`record`).
+ */
+export async function getRejectedItems() {
+  const list = (await getMeta(REJECTIONS_META_KEY, [])) || [];
+  const db = await openLocalDb();
+  const out = [];
+  for (const item of list) {
+    const storeName = ENTITY_STORES[item.entity];
+    let record = null;
+    if (storeName && item.key !== undefined && item.key !== null) {
+      record =
+        (await reqToPromise(db.transaction(storeName, 'readonly').objectStore(storeName).get(item.key))) || null;
+    }
+    out.push({ ...item, record, stillRejected: Boolean(record && record._sync_status === 'rejected') });
+  }
+  return out;
+}
+
+/**
+ * Traite un refus : le retire de la liste. Si la version locale refusée est toujours
+ * présente (élément jamais accepté par le serveur), elle est supprimée et un
+ * rechargement complet depuis le serveur est forcé.
+ */
+export async function discardRejectedItem(uid) {
+  const list = (await getMeta(REJECTIONS_META_KEY, [])) || [];
+  const item = list.find((x) => x.uid === uid);
+  const rest = list.filter((x) => x.uid !== uid);
+  const storeName = item ? ENTITY_STORES[item.entity] : null;
+
+  await txRun(storeName ? [storeName, 'meta'] : ['meta'], 'readwrite', (stores) => {
+    const metaStore = storeName ? stores[1] : stores[0];
+    metaStore.put({ key: REJECTIONS_META_KEY, value: rest });
+    if (!storeName) return;
+    const store = stores[0];
+    const getReq = store.get(item.key);
+    getReq.onsuccess = () => {
+      if (getReq.result && getReq.result._sync_status === 'rejected') {
+        store.delete(item.key);
+        metaStore.put({ key: 'last_sync_at', value: null });
+      }
+    };
+  });
+}
+
+/**
+ * Retire de la liste des refus ceux dont l'élément a été corrigé et renvoyé.
+ */
+export async function pruneResolvedRejections() {
+  const items = await getRejectedItems();
+  const keep = items.filter((x) => x.restored || x.stillRejected);
+  if (keep.length !== items.length) {
+    await setMeta(
+      REJECTIONS_META_KEY,
+      keep.map(({ record, stillRejected, ...rest }) => rest)
+    );
+  }
 }
 
 export async function clearSyncedStores() {

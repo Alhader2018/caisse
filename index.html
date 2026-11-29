@@ -108,6 +108,13 @@
       <!-- Bandeau d'impression -->
       <div id="printMeta" class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px"></div>
 
+      <!-- Modifications refusées par le serveur (synchronisation) -->
+      <div id="rejectedBanner" class="rejected-banner no-print hidden" role="alert">
+        <strong id="rejectedBannerTitle">Modifications refusées par le serveur</strong>
+        <span class="funds-alert-sub">Ces saisies ne sont PAS dans le registre officiel et ne sont pas comptées dans la caisse. Corrigez-les ou abandonnez-les.</span>
+        <ul id="rejectedBannerList"></ul>
+      </div>
+
       <div class="tab-surface">
 
       <!-- ==================== ONGLET 1 : SAISIE ET JOURNAL ==================== -->
@@ -325,7 +332,7 @@
               <option value="all">Historique de cette tête de pont</option>
             </select>
             <button id="printSessionsTableBtn" type="button" class="btn btn-sm">Imprimer le tableau</button>
-            <button id="openNewSessionModalBtn" type="button" class="btn btn-sm btn-primary">+ Nouvelle session</button>
+            <button id="openNewSessionModalBtn" type="button" class="btn btn-sm btn-primary">Ouvrir la session du jour</button>
             <button id="openCloseSessionModalBtn" type="button" class="btn btn-sm btn-danger hidden">Fermer la session</button>
           </div>
         </div>
@@ -1092,7 +1099,7 @@
   <!-- ==================== MODALE NOUVELLE SESSION ==================== -->
   <dialog id="openSessionModal" class="modal modal-sm">
     <div class="modal-header">
-      <h2>Nouvelle session de caisse</h2>
+      <h2>Ouvrir la session du jour</h2>
       <button id="closeOpenSessionModalBtn" type="button" class="btn btn-sm">Fermer</button>
     </div>
     <div class="modal-body">
@@ -1100,7 +1107,7 @@
       <form id="openSessionForm">
         <div class="field">
           <label for="openSessionLibelle">Libellé de la session</label>
-          <input id="openSessionLibelle" name="libelle" type="text" placeholder="Ex. Session #1 — Matin" required>
+          <input id="openSessionLibelle" name="libelle" type="text" placeholder="Ex. Session du 29/11" required>
         </div>
         <div class="form-grid-2" style="margin-top:12px">
           <div class="field">
@@ -1113,6 +1120,15 @@
           </div>
         </div>
         <p id="openSessionPrefillNote" class="hint" style="margin:10px 0 0"></p>
+        <div id="openSessionReportBox" class="report-gap-box hidden" role="status">
+          <strong>Écart de report par rapport à la fermeture précédente</strong>
+          <div id="openSessionReportEsp" class="field-helper"></div>
+          <div id="openSessionReportUv" class="field-helper"></div>
+          <div class="field" style="margin-top:8px">
+            <label for="openSessionMotifReport">Motif de l'écart (obligatoire)</label>
+            <input id="openSessionMotifReport" name="motif_report" type="text" maxlength="500" placeholder="Ex. Versement banque du soir, prélèvement autorisé par…">
+          </div>
+        </div>
         <div class="form-actions" style="margin-top:16px">
           <button type="submit" class="btn btn-primary">Ouvrir la session</button>
           <button id="cancelOpenSessionModalBtn" type="button" class="btn">Annuler</button>
@@ -1155,7 +1171,7 @@
           <input id="closeSessionNote" name="note" type="text" placeholder="Facultatif (ex. RAS, écart expliqué…)">
         </div>
         <div class="form-actions" style="margin-top:16px">
-          <button type="submit" class="btn btn-danger">Confirmer la fermeture</button>
+          <button type="submit" class="btn btn-danger">Clôturer la journée</button>
           <button id="cancelCloseSessionModalBtn" type="button" class="btn">Annuler</button>
         </div>
       </form>

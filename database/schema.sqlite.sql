@@ -57,6 +57,12 @@ CREATE TABLE IF NOT EXISTS sessions (
     ecart_especes      INTEGER NULL,
     ecart_uv           INTEGER NULL,
     note               TEXT NOT NULL DEFAULT '',
+    previous_session_id  TEXT NULL,
+    report_ref_especes   INTEGER NULL,
+    report_ref_uv        INTEGER NULL,
+    ecart_report_especes INTEGER NULL,
+    ecart_report_uv      INTEGER NULL,
+    motif_report         TEXT NOT NULL DEFAULT '',
     updated_at         TEXT NOT NULL DEFAULT (datetime('now')),
     server_updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );

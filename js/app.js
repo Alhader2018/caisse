@@ -27,6 +27,9 @@ import {
   getRecStatutMeta,
   getReglementLabel,
   getRoleLabel,
+  computeReportGap,
+  isOpLocked,
+  isRejectedOp,
   isSuspiciousThousandsAmount,
   isValidPdvNumber,
   isValidatedOp,
@@ -40,7 +43,10 @@ import {
   clearAuthMeta,
   clearSyncedStores,
   deleteOperationLocal,
+  discardRejectedItem,
   ensureDefaultTdpIfEmpty,
+  getRejectedItems,
+  pruneResolvedRejections,
   getAllOperations,
   getAllPdvs,
   getAllReclamations,
@@ -544,6 +550,111 @@ async function loadReferenceData() {
   }
 }
 
+/* ==================== Modifications refusées par le serveur ==================== */
+
+function describeRejectedItem(item) {
+  // Pour une modification annulée, on décrit ce que l'utilisateur avait tenté (payload).
+  const r = { ...(item.record || {}), ...(item.action === 'delete' ? {} : item.payload || {}) };
+  const action = item.action === 'delete' ? 'Suppression de ' : '';
+  switch (item.entity) {
+    case 'operation': {
+      const target = r.pdv_numero ? `PDV ${formatPdvNumber(r.pdv_numero)}` : r.compte_libelle || '—';
+      return `${action}${getOpMeta(r.type_op).shortLabel} · ${target} · ${formatF(r.montant)} · ${r.journee}${r.heure ? ` ${r.heure}` : ''}`;
+    }
+    case 'session':
+      return `${r.libelle || 'Session'} (${r.journee}) — ${r.statut === 'fermee' ? 'fermeture' : 'ouverture'}`;
+    case 'cloture':
+      return `Arrêté de caisse du ${r.journee}`;
+    case 'reclamation':
+      return `Réclamation ${r.numero_dossier || ''}`;
+    case 'pdv':
+      return `Fiche PDV ${formatPdvNumber(r.numero)}`;
+    case 'tete_de_pont':
+      return `Tête de pont ${r.nom || r.code || ''}`;
+    default:
+      return item.entity;
+  }
+}
+
+async function renderRejectedBanner() {
+  const banner = document.getElementById('rejectedBanner');
+  const list = document.getElementById('rejectedBannerList');
+  const title = document.getElementById('rejectedBannerTitle');
+  if (!banner || !list) return;
+
+  await pruneResolvedRejections();
+  const items = await getRejectedItems();
+  state.rejectedItems = items;
+  if (items.length === 0) {
+    banner.classList.add('hidden');
+    list.innerHTML = '';
+    return;
+  }
+
+  title.textContent = `${items.length} modification${items.length > 1 ? 's' : ''} refusée${items.length > 1 ? 's' : ''} par le serveur`;
+  list.innerHTML = items
+    .map((item, idx) => {
+      const r = item.record;
+      const canFix =
+        item.entity === 'operation' &&
+        item.stillRejected &&
+        r &&
+        !r.deleted_at &&
+        !isConsulter() &&
+        r.journee === state.journee &&
+        r.tete_de_pont_id === state.teteDePontId &&
+        !isOpLocked(r, getSessionsById());
+      const outcome = item.restored
+        ? 'Non enregistrée : la version officielle du serveur a été rétablie sur cet appareil.'
+        : 'Non enregistrée : cette saisie n’existe pas dans le registre et n’est pas comptée.';
+      return `
+        <li>
+          <span class="rej-text">
+            <strong>${esc(describeRejectedItem(item))}</strong>
+            <span class="rej-reason">Motif : ${esc(item.error || 'Refusé par le serveur')}</span>
+            <span class="rej-reason">${esc(outcome)}</span>
+          </span>
+          <span class="rej-actions">
+            ${canFix ? `<button type="button" class="btn btn-sm" data-rej-fix="${idx}">Corriger</button>` : ''}
+            <button type="button" class="btn btn-sm ${item.stillRejected ? 'btn-danger' : ''}" data-rej-discard="${idx}">
+              ${item.stillRejected ? 'Abandonner' : 'Compris'}
+            </button>
+          </span>
+        </li>`;
+    })
+    .join('');
+
+  list.querySelectorAll('[data-rej-fix]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const item = state.rejectedItems[Number(btn.dataset.rejFix)];
+      if (item && item.record) window.__fillOpForm(item.record, true);
+    });
+  });
+
+  list.querySelectorAll('[data-rej-discard]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const item = state.rejectedItems[Number(btn.dataset.rejDiscard)];
+      if (!item) return;
+      if (
+        item.stillRejected &&
+        !confirm(
+          `Abandonner cette saisie refusée ?\n\n${describeRejectedItem(item)}\n\n` +
+            'Elle sera effacée de cet appareil et les données officielles du serveur seront rechargées.'
+        )
+      ) {
+        return;
+      }
+      await discardRejectedItem(item.uid);
+      if (item.stillRejected && !state.offlineMode) await syncNow({ silent: false });
+      await loadReferenceData();
+      await refreshCurrentDay();
+      showToast(item.stillRejected ? 'Saisie abandonnée. Données rechargées depuis le serveur.' : 'Refus pris en compte.');
+    });
+  });
+
+  banner.classList.remove('hidden');
+}
+
 async function refreshCurrentDay() {
   if (!state.teteDePontId) return;
   state.dayOperations = await getOperationsForDay(state.journee, state.teteDePontId);
@@ -554,6 +665,7 @@ async function refreshCurrentDay() {
   state.reclamations = await getAllReclamations();
 
   renderSummaryAndCloture();
+  await renderRejectedBanner();
   renderValidationTab();
   renderSessionsUI();
   renderReclamationsTab();
@@ -643,6 +755,7 @@ function updateFundsBannerAndHint() {
 
   if (isAgentSaisie()) {
     actionBtn.textContent = 'Actualiser';
+    actionBtn.classList.remove('hidden');
     if (!state.teteDePontId) {
       titleEl.textContent = 'Aucune tête de pont affectée';
       detail.textContent = "Votre compte agent n'est affecté à aucune tête de pont. Demandez à l'administrateur.";
@@ -653,7 +766,7 @@ function updateFundsBannerAndHint() {
       if (submitBtn) submitBtn.disabled = false;
     } else if (state.daySessions.length > 0) {
       titleEl.textContent = 'Session fermée sur votre tête de pont';
-      detail.textContent = "Aucune opération possible : attendez que votre tête de pont ouvre une nouvelle session avec un solde.";
+      detail.textContent = 'Journée clôturée : la session du jour est fermée. Aucune saisie possible jusqu’au lendemain.';
       banner.classList.remove('hidden');
       if (submitBtn) submitBtn.disabled = true;
     } else if (!hasFond || !hasUv) {
@@ -670,13 +783,14 @@ function updateFundsBannerAndHint() {
   }
 
   actionBtn.textContent = 'Ouvrir une session →';
+  actionBtn.classList.toggle('hidden', !state.activeSession && state.daySessions.length > 0);
   if (submitBtn) submitBtn.disabled = false;
 
   if (state.activeSession) {
     banner.classList.add('hidden');
   } else if (state.daySessions.length > 0) {
-    titleEl.textContent = 'Session fermée';
-    detail.textContent = 'Toutes les sessions de cette journée sont fermées. Ouvrez une nouvelle session pour saisir.';
+    titleEl.textContent = 'Journée clôturée';
+    detail.textContent = 'Journée clôturée : la session du jour est fermée (une seule session par jour). Les corrections se font sur la session du lendemain.';
     banner.classList.remove('hidden');
   } else if (!hasFond || !hasUv) {
     titleEl.textContent = 'Aucune session ouverte';
@@ -1040,6 +1154,7 @@ function initOperationFormControls() {
     const agentMode = isAgentSaisie();
     const isEdit = Boolean(form.elements.id.value.trim());
     const existingOp = isEdit ? state.dayOperations.find((x) => x.id === form.elements.id.value.trim()) : null;
+    if (existingOp && !ensureOpEditable(existingOp)) return;
     const targetStatut = agentMode ? 'en_attente' : (existingOp ? existingOp.statut || 'validee' : 'validee');
 
     if (agentMode && !state.teteDePontId) {
@@ -1433,6 +1548,28 @@ function getJournalSourceOps() {
   return state.journalRangeOps || state.dayOperations || [];
 }
 
+function getSessionsById() {
+  const map = new Map();
+  for (const s of state.tdpSessions || []) map.set(s.id, s);
+  for (const s of state.daySessions || []) map.set(s.id, s);
+  return map;
+}
+
+/**
+ * Bloque toute modification / suppression / annulation d'une opération
+ * appartenant à une session fermée (le serveur applique la même règle).
+ */
+function ensureOpEditable(op) {
+  if (!isOpLocked(op, getSessionsById())) return true;
+  const ses = getSessionsById().get(op.session_id);
+  showToast(
+    `Opération verrouillée : ${ses ? ses.libelle : 'la session'} est fermée. ` +
+      'Saisissez une opération de correction dans la session ouverte.',
+    'error'
+  );
+  return false;
+}
+
 function renderJournalRows() {
   const filter = (document.getElementById('journalFilter').value || '').trim().toLowerCase();
   const timeFrom = document.getElementById('journalTimeFrom')?.value || '';
@@ -1503,7 +1640,10 @@ function renderJournalRows() {
       const sesLabel = ses ? `S${ses.numero}` : '—';
       const targetMain = op.pdv_numero ? formatPdvNumber(op.pdv_numero) : op.compte_libelle || '—';
       const targetSub = pdvInfo && pdvInfo.responsable ? pdvInfo.responsable : op.commentaire || '';
-      const canModifyRow = !isConsulter() && (!isAgentSaisie() || (op.statut || 'validee') === 'en_attente');
+      const locked = isOpLocked(op, sessionById);
+      const rejected = isRejectedOp(op);
+      const canModifyRow =
+        !isConsulter() && !locked && (!isAgentSaisie() || (op.statut || 'validee') === 'en_attente');
       const regBadgeClass =
         op.reglement === 'credit'
           ? 'badge-warn'
@@ -1522,8 +1662,13 @@ function renderJournalRows() {
         <tr>
           <td>${pendingDot}${multiDay ? `<strong>${esc(op.journee)}</strong><span class="cell-sub">${esc(op.heure || '—')}</span>` : esc(op.heure || '—')}</td>
           <td>
-            <span class="badge ${statutMeta.badgeClass}">${esc(statutMeta.label)}</span>
-            ${ses ? `<span class="cell-sub">${esc(sesLabel)}</span>` : ''}
+            ${
+              rejected
+                ? `<span class="badge badge-danger" title="${esc(op._sync_error || '')}">Refusée serveur</span>
+                   <span class="cell-sub" style="color:var(--danger)">${esc(op._sync_error || '')}</span>`
+                : `<span class="badge ${statutMeta.badgeClass}">${esc(statutMeta.label)}</span>`
+            }
+            ${ses ? `<span class="cell-sub">${esc(sesLabel)}${locked ? ' · fermée' : ''}</span>` : ''}
             ${op.validated_by_name && (op.statut || 'validee') !== 'en_attente' ? `<span class="cell-sub">${esc(op.validated_by_name)}</span>` : ''}
           </td>
           <td>
@@ -1544,6 +1689,8 @@ function renderJournalRows() {
                    <button type="button" class="btn-link danger" data-del-op="${esc(op.id)}">Suppr.</button>`
                 : isConsulter()
                 ? '<span class="cell-sub">Lecture</span>'
+                : locked
+                ? '<span class="cell-sub" title="Session fermée : corrigez par une nouvelle opération dans la session ouverte">Verrouillée (session fermée)</span>'
                 : '<span class="cell-sub">Verrouillée</span>'
             }
             ${
@@ -1559,14 +1706,14 @@ function renderJournalRows() {
   tbody.querySelectorAll('[data-edit-op]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const op = getJournalSourceOps().find((x) => x.id === btn.dataset.editOp);
-      if (op) window.__fillOpForm(op, true);
+      if (op && ensureOpEditable(op)) window.__fillOpForm(op, true);
     });
   });
 
   tbody.querySelectorAll('[data-del-op]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const op = getJournalSourceOps().find((x) => x.id === btn.dataset.delOp);
-      if (!op) return;
+      if (!op || !ensureOpEditable(op)) return;
       if (!confirm(`Supprimer cette opération de ${formatF(op.montant)} ?`)) return;
       await deleteOperationLocal(op.id);
       await refreshCurrentDay();
@@ -1669,7 +1816,14 @@ function formatIsoTimeShort(iso) {
 function openNewSessionModal() {
   if (isConsulter() || isAgentSaisie()) return;
   if (state.activeSession) {
-    showToast('Une session est déjà ouverte. Fermez-la avant d’en créer une nouvelle.', 'error');
+    showToast('La session du jour est déjà ouverte.', 'error');
+    return;
+  }
+  if (state.daySessions.length > 0) {
+    showToast(
+      `Une seule session par jour : la journée du ${state.journee} est déjà clôturée. Rendez-vous au jour suivant.`,
+      'error'
+    );
     return;
   }
 
@@ -1687,9 +1841,9 @@ function openNewSessionModal() {
 
   const nextNum =
     state.daySessions.reduce((mx, s) => Math.max(mx, Number(s.numero) || 0), 0) + 1;
-  libInput.value = `Session #${nextNum}`;
+  libInput.value = nextNum === 1 ? `Session du ${state.journee}` : `Session #${nextNum}`;
 
-  const lastClosed = state.tdpSessions.find((s) => s.statut === 'fermee');
+  const lastClosed = findPreviousClosedSession();
   if (lastClosed) {
     if (lastClosed.solde_ferm_especes !== null) {
       openEspEl.value = formatNumberSpaced(lastClosed.solde_ferm_especes);
@@ -1702,14 +1856,77 @@ function openNewSessionModal() {
     prefillNote.textContent = '';
   }
 
+  updateOpenSessionReportPreview();
   dialog.showModal();
   openEspEl.focus();
+}
+
+/**
+ * Dernière session fermée de la tête de pont, antérieure à la nouvelle session.
+ */
+function findPreviousClosedSession() {
+  return (
+    (state.tdpSessions || []).find(
+      (s) => s.statut === 'fermee' && s._sync_status !== 'rejected' && (s.journee || '') <= state.journee
+    ) || null
+  );
+}
+
+/**
+ * Affiche l'écart de report (ouverture saisie − fermeture comptée précédente)
+ * et rend le motif obligatoire dès qu'il y a un écart.
+ */
+function updateOpenSessionReportPreview() {
+  const prev = findPreviousClosedSession();
+  const box = document.getElementById('openSessionReportBox');
+  const espEl = document.getElementById('openSessionReportEsp');
+  const uvEl = document.getElementById('openSessionReportUv');
+  const motifEl = document.getElementById('openSessionMotifReport');
+  const gap = computeReportGap(
+    prev,
+    parseMontant(document.getElementById('openSessionEsp').value),
+    parseMontant(document.getElementById('openSessionUv').value)
+  );
+  const hasGap = (gap.esp !== null && gap.esp !== 0) || (gap.uv !== null && gap.uv !== 0);
+
+  const line = (label, diff, ref) =>
+    diff === null
+      ? ''
+      : diff === 0
+      ? `${label} : aucun écart`
+      : `${label} : ${formatF(diff, { signed: true })} (fermeture précédente comptée : ${formatF(ref)})`;
+
+  if (box) box.classList.toggle('hidden', !hasGap);
+  if (espEl) {
+    espEl.textContent = line('Espèces', gap.esp, gap.refEsp);
+    espEl.className = `field-helper ${gap.esp ? 'error' : ''}`;
+  }
+  if (uvEl) {
+    uvEl.textContent = line('UV', gap.uv, gap.refUv);
+    uvEl.className = `field-helper ${gap.uv ? 'error' : ''}`;
+  }
+  if (motifEl) motifEl.required = hasGap;
+
+  return { prev, gap, hasGap };
+}
+
+function countPendingOpsOfDay() {
+  return state.dayOperations.filter(
+    (op) => !op.deleted_at && !isRejectedOp(op) && (op.statut || 'validee') === 'en_attente'
+  ).length;
 }
 
 function openCloseSessionModal() {
   if (isConsulter() || isAgentSaisie()) return;
   if (!state.activeSession) {
     showToast('Aucune session ouverte à fermer.', 'error');
+    return;
+  }
+  if (countPendingOpsOfDay() > 0) {
+    showToast(
+      `Impossible de clôturer : ${countPendingOpsOfDay()} opération(s) en attente. Validez-les ou annulez-les d'abord (onglet Opérations).`,
+      'error'
+    );
     return;
   }
 
@@ -1771,6 +1988,7 @@ function initSessionsControls() {
     el.addEventListener('input', () => {
       formatNumericInput(el);
       openErr.classList.add('hidden');
+      updateOpenSessionReportPreview();
     })
   );
   [closeEsp, closeUv].forEach((el) =>
@@ -1808,7 +2026,12 @@ function initSessionsControls() {
     e.preventDefault();
     openErr.classList.add('hidden');
     if (state.activeSession) {
-      openErr.textContent = 'Une session est déjà ouverte. Fermez-la avant d’en ouvrir une autre.';
+      openErr.textContent = 'La session du jour est déjà ouverte.';
+      openErr.classList.remove('hidden');
+      return;
+    }
+    if (state.daySessions.length > 0) {
+      openErr.textContent = 'Une seule session par jour : cette journée a déjà une session.';
       openErr.classList.remove('hidden');
       return;
     }
@@ -1821,12 +2044,28 @@ function initSessionsControls() {
       return;
     }
 
+    const report = updateOpenSessionReportPreview();
+    const motifReport = (openForm.elements.motif_report?.value || '').trim();
+    if (report.hasGap && motifReport.length < 3) {
+      openErr.textContent =
+        "Le solde d'ouverture ne correspond pas à la fermeture précédente. Indiquez le motif de l'écart de report.";
+      openErr.classList.remove('hidden');
+      document.getElementById('openSessionMotifReport')?.focus();
+      return;
+    }
+
     const nextNum =
       state.daySessions.reduce((mx, s) => Math.max(mx, Number(s.numero) || 0), 0) + 1;
     const libelle =
-      openForm.elements.libelle.value.trim() || `Session #${nextNum}`;
+      openForm.elements.libelle.value.trim() || `Session du ${state.journee}`;
 
     await saveSessionLocal({
+      previous_session_id: report.prev ? report.prev.id : null,
+      report_ref_especes: report.gap.refEsp,
+      report_ref_uv: report.gap.refUv,
+      ecart_report_especes: report.gap.esp,
+      ecart_report_uv: report.gap.uv,
+      motif_report: report.hasGap ? motifReport : '',
       journee: state.journee,
       tete_de_pont_id: state.teteDePontId,
       numero: nextNum,
@@ -1870,9 +2109,26 @@ function initSessionsControls() {
       return;
     }
 
+    if (countPendingOpsOfDay() > 0) {
+      closeErr.textContent = `${countPendingOpsOfDay()} opération(s) encore en attente : validez-les ou annulez-les avant de clôturer.`;
+      closeErr.classList.remove('hidden');
+      return;
+    }
+
     const sum = computeSessionSummary(state.activeSession, state.dayOperations);
     const ecartEsp = fermEsp - sum.caisseTheorique;
     const ecartUv = fermUv - sum.stockUvTheorique;
+
+    if (
+      !confirm(
+        `Clôturer définitivement la journée du ${state.activeSession.journee} ?\n\n` +
+          `• Espèces comptées : ${formatF(fermEsp)} (écart ${formatF(ecartEsp, { signed: true })})\n` +
+          `• UV : ${formatF(fermUv)} (écart ${formatF(ecartUv, { signed: true })})\n\n` +
+          'Une seule session par jour : aucune saisie ni correction ne sera plus possible sur cette journée.'
+      )
+    ) {
+      return;
+    }
 
     const closed = await saveSessionLocal({
       ...state.activeSession,
@@ -1942,7 +2198,8 @@ function renderSessionsUI() {
   const readOnly = isConsulter() || isAgentSaisie();
   const hasActive = Boolean(state.activeSession);
 
-  if (newBtn) newBtn.classList.toggle('hidden', readOnly || hasActive);
+  // Une seule session par jour : le bouton disparaît dès qu'une session existe pour la journée.
+  if (newBtn) newBtn.classList.toggle('hidden', readOnly || hasActive || state.daySessions.length > 0);
   if (closeHeaderBtn) closeHeaderBtn.classList.toggle('hidden', readOnly || !hasActive);
   if (bannerCloseBtn) bannerCloseBtn.classList.toggle('hidden', readOnly);
 
@@ -1993,6 +2250,11 @@ async function renderSessionsTable() {
         return `<strong style="color:${color}">${text}</strong>`;
       };
 
+      const fmtReport = (val, motif) => {
+        if (val === null || val === undefined || Number(val) === 0) return '';
+        return `<span class="cell-sub" style="color:var(--danger)" title="${esc(motif || 'Sans motif')}">Report ${formatF(val, { signed: true })}${motif ? '' : ' · sans motif'}</span>`;
+      };
+
       const horaire = `${formatIsoTimeShort(s.opened_at)} → ${isOpen ? 'en cours' : formatIsoTimeShort(s.closed_at)}`;
       const pendingDot =
         s._sync_status === 'pending'
@@ -2006,8 +2268,8 @@ async function renderSessionsTable() {
             <span class="badge ${isOpen ? 'badge-ok' : 'badge-muted'}" style="margin-left:5px">${isOpen ? 'Ouverte' : 'Fermée'}</span>
             <span class="cell-sub">${esc(s.journee)} · ${esc(horaire)}${s.opened_by_name ? ` · ${esc(s.opened_by_name)}` : ''}</span>
           </td>
-          <td class="num">${formatF(s.solde_ouv_especes)}</td>
-          <td class="num">${formatF(s.solde_ouv_uv)}</td>
+          <td class="num">${formatF(s.solde_ouv_especes)}${fmtReport(s.ecart_report_especes, s.motif_report)}</td>
+          <td class="num">${formatF(s.solde_ouv_uv)}${fmtReport(s.ecart_report_uv, s.motif_report)}</td>
           <td class="num">
             ${s.solde_ferm_especes !== null ? `<strong>${formatF(s.solde_ferm_especes)}</strong>` : '—'}
             <span class="cell-sub">Théo. ${formatF(theoEsp)}</span>
@@ -2121,6 +2383,16 @@ async function printSingleSession(session) {
       </div>
     </div>
 
+    ${
+      (session.ecart_report_especes || session.ecart_report_uv)
+        ? `<p style="font-size:12px;margin:0 0 12px"><strong>Écart de report à l'ouverture :</strong>
+             Espèces ${formatF(session.ecart_report_especes || 0, { signed: true })}
+             (fermeture précédente ${formatF(session.report_ref_especes || 0)})
+             · UV ${formatF(session.ecart_report_uv || 0, { signed: true })}
+             (fermeture précédente ${formatF(session.report_ref_uv || 0)})
+             — Motif : ${esc(session.motif_report || 'NON RENSEIGNÉ')}</p>`
+        : ''
+    }
     ${session.note ? `<p style="font-size:12px;margin:0 0 12px"><strong>Observation :</strong> ${esc(session.note)}</p>` : ''}
 
     <h3 style="font-size:13px;margin:10px 0 6px">Opérations de la session (${sum.opsCount})</h3>
@@ -2278,8 +2550,18 @@ function renderValidationTab() {
     availUvEl.textContent = formatF(daySum.stockUvTheorique);
     noSesBanner.classList.add('hidden');
   } else {
-    availEspEl.textContent = 'Session fermée';
-    availUvEl.textContent = 'Session fermée';
+    const dayClosed = state.daySessions.length > 0;
+    availEspEl.textContent = dayClosed ? 'Journée clôturée' : 'Session fermée';
+    availUvEl.textContent = dayClosed ? 'Journée clôturée' : 'Session fermée';
+    const titleEl = noSesBanner.querySelector('strong');
+    const subEl = noSesBanner.querySelector('.funds-alert-sub');
+    if (titleEl) titleEl.textContent = dayClosed ? 'Journée clôturée' : 'Session non ouverte';
+    if (subEl) {
+      subEl.textContent = dayClosed
+        ? 'La session du jour est fermée (une seule session par jour). Plus aucune validation possible sur cette journée.'
+        : "Ouvrez d'abord une session dans « Sessions » pour pouvoir valider les opérations.";
+    }
+    document.getElementById('valGoSessionsBtn')?.classList.toggle('hidden', dayClosed);
     noSesBanner.classList.remove('hidden');
   }
 
@@ -2370,7 +2652,7 @@ async function handleValidationDecision(opId, decision) {
 
 async function applyValidationDecision(opId, decision, cancelMotif = '') {
   const op = state.dayOperations.find((x) => x.id === opId);
-  if (!op) return;
+  if (!op || !ensureOpEditable(op)) return;
 
   if (decision === 'validee') {
     const check = validateOperationFunds(

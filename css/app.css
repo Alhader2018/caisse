@@ -828,6 +828,43 @@ body {
   margin-bottom: 12px;
 }
 
+/* Écart de report à l'ouverture de session */
+.report-gap-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid #fecaca;
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+}
+.report-gap-box.hidden { display: none; }
+
+/* Bandeau des modifications refusées par le serveur */
+.rejected-banner {
+  background: var(--danger-soft);
+  border: 1px solid #fecaca;
+  color: var(--danger);
+  padding: 10px 14px;
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  margin-bottom: 12px;
+}
+.rejected-banner.hidden { display: none; }
+.rejected-banner ul { list-style: none; margin: 8px 0 0; padding: 0; }
+.rejected-banner li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 0;
+  border-top: 1px solid #fecaca;
+}
+.rejected-banner .rej-text { flex: 1 1 260px; min-width: 0; }
+.rejected-banner .rej-reason { display: block; color: #7f1d1d; margin-top: 2px; }
+.rejected-banner .rej-actions { display: flex; gap: 6px; }
+
 .funds-alert-sub {
   display: block;
   font-weight: 400;

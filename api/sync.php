@@ -57,6 +57,119 @@ function sanitize_iso_timestamp(mixed $value): string
     }
 }
 
+/**
+ * Compare deux horodatages à la milliseconde près (formats ISO / PostgreSQL).
+ */
+function same_instant(mixed $a, mixed $b): bool
+{
+    if (!is_string($a) || !is_string($b) || trim($a) === '' || trim($b) === '') {
+        return false;
+    }
+    try {
+        $utc = new DateTimeZone('UTC');
+        return (new DateTimeImmutable($a))->setTimezone($utc)->format('Y-m-d H:i:s.v')
+            === (new DateTimeImmutable($b))->setTimezone($utc)->format('Y-m-d H:i:s.v');
+    } catch (Throwable) {
+        return false;
+    }
+}
+
+/**
+ * Retourne le libellé d'une session si elle est fermée, sinon null.
+ */
+function closed_session_label(PDO $pdo, mixed $sessionId): ?string
+{
+    if (!is_string($sessionId) || $sessionId === '') {
+        return null;
+    }
+    $st = $pdo->prepare('SELECT libelle, journee, statut FROM sessions WHERE id = :id LIMIT 1');
+    $st->execute([':id' => $sessionId]);
+    $row = $st->fetch();
+    if ($row && $row['statut'] === 'fermee') {
+        return trim((string) $row['libelle']) . ' du ' . substr((string) $row['journee'], 0, 10);
+    }
+    return null;
+}
+
+/**
+ * Verrou des sessions fermées : une opération rattachée à une session fermée
+ * ne peut plus être modifiée, annulée ni supprimée, et aucune opération
+ * ne peut être ajoutée dans une session fermée.
+ *
+ * Retourne true si la mutation est un renvoi déjà appliqué (à ignorer sans erreur).
+ */
+function guard_operation_lock(PDO $pdo, string $opId, ?string $targetSessionId, string $updatedAt): bool
+{
+    $st = $pdo->prepare('SELECT session_id, updated_at FROM operations WHERE id = :id LIMIT 1');
+    $st->execute([':id' => $opId]);
+    $existing = $st->fetch();
+
+    if ($existing && same_instant((string) $existing['updated_at'], $updatedAt)) {
+        return true;
+    }
+
+    if ($existing) {
+        $lbl = closed_session_label($pdo, $existing['session_id'] ?? null);
+        if ($lbl !== null) {
+            throw new RuntimeException(
+                "Opération verrouillée : la {$lbl} est fermée. Saisissez une opération de correction dans la session ouverte."
+            );
+        }
+    }
+
+    $lbl = closed_session_label($pdo, $targetSessionId);
+    if ($lbl !== null) {
+        throw new RuntimeException("La {$lbl} est fermée : impossible d'y enregistrer une opération.");
+    }
+
+    return false;
+}
+
+/**
+ * Version serveur actuelle d'une opération ou d'une session (null si inexistante
+ * ou hors du périmètre de l'utilisateur). Utilisée pour annuler côté client
+ * une modification refusée.
+ */
+function fetch_entity_snapshot(PDO $pdo, string $entity, array $payload, array $user): ?array
+{
+    $id = clean_str($payload['id'] ?? '', 64);
+    if ($id === '' || !in_array($entity, ['operation', 'session'], true)) {
+        return null;
+    }
+    try {
+        $table = $entity === 'operation' ? 'operations' : 'sessions';
+        $st = $pdo->prepare("SELECT * FROM {$table} WHERE id = :id LIMIT 1");
+        $st->execute([':id' => $id]);
+        $row = $st->fetch();
+        if (!$row) {
+            return null;
+        }
+        $scopedTdp = user_scoped_tdp_id($user);
+        if ($scopedTdp !== null && (string) $row['tete_de_pont_id'] !== $scopedTdp) {
+            return null;
+        }
+        unset($row['server_updated_at'], $row['created_by'], $row['updated_by'], $row['validated_by'], $row['opened_by'], $row['closed_by']);
+        $row['journee'] = substr((string) $row['journee'], 0, 10);
+        $intCols = $entity === 'operation'
+            ? ['montant']
+            : ['numero', 'solde_ouv_especes', 'solde_ouv_uv', 'solde_ferm_especes', 'solde_ferm_uv',
+               'theorique_especes', 'theorique_uv', 'ecart_especes', 'ecart_uv',
+               'report_ref_especes', 'report_ref_uv', 'ecart_report_especes', 'ecart_report_uv'];
+        foreach ($intCols as $c) {
+            if (array_key_exists($c, $row) && $row[$c] !== null) {
+                $row[$c] = (int) $row[$c];
+            }
+        }
+        if ($entity === 'operation') {
+            $row['statut'] = !empty($row['statut']) ? (string) $row['statut'] : 'validee';
+            $row['pdv_numero'] = (string) ($row['pdv_numero'] ?? '');
+        }
+        return $row;
+    } catch (Throwable) {
+        return null;
+    }
+}
+
 function handle_sync(): never
 {
     $user = require_auth();
@@ -83,6 +196,9 @@ function handle_sync(): never
             $action = (string) ($mut['action'] ?? 'upsert');
             $payload = is_array($mut['payload'] ?? null) ? $mut['payload'] : [];
 
+            // Point de sauvegarde par mutation : une mutation refusée (ou une erreur SQL)
+            // est annulée seule, sans invalider le reste de la transaction.
+            $pdo->exec('SAVEPOINT sync_mutation');
             try {
                 if ($user['role'] === 'consulter') {
                     throw new RuntimeException('Profil Consultation (lecture seule) : modification non autorisée.');
@@ -114,14 +230,22 @@ function handle_sync(): never
                 } else {
                     throw new RuntimeException('Entité de synchronisation inconnue : ' . $entity);
                 }
+                $pdo->exec('RELEASE SAVEPOINT sync_mutation');
                 if ($seq !== null) {
                     $appliedSeqs[] = $seq;
                 }
             } catch (Throwable $e) {
+                $pdo->exec('ROLLBACK TO SAVEPOINT sync_mutation');
+                $pdo->exec('RELEASE SAVEPOINT sync_mutation');
                 $rejected[] = [
                     'seq'    => $seq,
                     'entity' => $entity,
-                    'error'  => $e->getMessage(),
+                    'entity_id' => (string) ($payload['id'] ?? ($payload['numero'] ?? '')),
+                    'error'  => ($e instanceof RuntimeException || app_config()['debug'])
+                        ? $e->getMessage()
+                        : 'Erreur serveur lors de l’enregistrement de cette modification.',
+                    // Version officielle actuelle (si l'élément existe déjà) : le client la rétablit.
+                    'server_version' => fetch_entity_snapshot($pdo, $entity, $payload, $user),
                 ];
             }
         }
@@ -169,6 +293,9 @@ function apply_operation_mutation(PDO $pdo, array $user, string $action, array $
             if ($user['role'] === 'agent_saisie' && $existing && ($existing['statut'] ?? '') === 'validee') {
                 throw new RuntimeException('Impossible de supprimer une opération déjà validée.');
             }
+        }
+        if (guard_operation_lock($pdo, $id, null, $updatedAt)) {
+            return;
         }
         $deletedAt = sanitize_iso_timestamp($p['deleted_at'] ?? null);
         $stmt = $pdo->prepare(
@@ -242,6 +369,10 @@ function apply_operation_mutation(PDO $pdo, array $user, string $action, array $
     $referenceOp = clean_str($p['reference_op'] ?? '', 120);
     $commentaire = clean_str($p['commentaire'] ?? '', 1000);
     $deletedAt = !empty($p['deleted_at']) ? sanitize_iso_timestamp($p['deleted_at']) : null;
+
+    if (guard_operation_lock($pdo, $id, $sessionParam, $updatedAt)) {
+        return;
+    }
 
     $reqStatut = (string) ($p['statut'] ?? ($user['role'] === 'agent_saisie' ? 'en_attente' : 'validee'));
     if (!in_array($reqStatut, VALID_OP_STATUTS, true)) {
@@ -561,6 +692,81 @@ function apply_session_mutation(PDO $pdo, array $user, array $p, string $serverT
     $ecartUv = clean_int($p['ecart_uv'] ?? null, true);
     $note = clean_str($p['note'] ?? '', 1000);
     $updatedAt = sanitize_iso_timestamp($p['updated_at'] ?? null);
+    $motifReport = clean_str($p['motif_report'] ?? '', 1000);
+
+    // Une session fermée est définitive : ni modification, ni réouverture.
+    $stEx = $pdo->prepare('SELECT statut, updated_at FROM sessions WHERE id = :id LIMIT 1');
+    $stEx->execute([':id' => $id]);
+    $existingSes = $stEx->fetch();
+    if ($existingSes) {
+        if (same_instant((string) $existingSes['updated_at'], $updatedAt)) {
+            return; // renvoi d'une mutation déjà appliquée
+        }
+        if ($existingSes['statut'] === 'fermee') {
+            throw new RuntimeException('Cette session est déjà fermée : elle ne peut plus être modifiée ni rouverte.');
+        }
+    } else {
+        // Règle : une seule session par jour et par tête de pont.
+        $stDay = $pdo->prepare(
+            'SELECT libelle, statut FROM sessions WHERE journee = :j AND tete_de_pont_id = :tdp AND id <> :id LIMIT 1'
+        );
+        $stDay->execute([':j' => $journee, ':tdp' => $tdpId, ':id' => $id]);
+        $other = $stDay->fetch();
+        if ($other) {
+            throw new RuntimeException(
+                "Une seule session par jour : la journée du {$journee} a déjà une session ("
+                . ($other['statut'] === 'fermee' ? 'clôturée' : 'ouverte') . ').'
+            );
+        }
+    }
+
+    // Clôture refusée tant que des opérations de la journée attendent une validation.
+    if ($statut === 'fermee') {
+        $stPend = $pdo->prepare(
+            "SELECT COUNT(*) FROM operations
+             WHERE journee = :j AND tete_de_pont_id = :tdp AND deleted_at IS NULL AND statut = 'en_attente'"
+        );
+        $stPend->execute([':j' => $journee, ':tdp' => $tdpId]);
+        $nPend = (int) $stPend->fetchColumn();
+        if ($nPend > 0) {
+            throw new RuntimeException(
+                "Clôture impossible : {$nPend} opération(s) en attente de validation sur la journée du {$journee}."
+            );
+        }
+    }
+
+    // Écart de report (calculé par le serveur à la création) :
+    // solde d'ouverture − solde de fermeture compté de la session précédente.
+    $prevId = null;
+    $refEsp = null;
+    $refUv = null;
+    $ecartRepEsp = null;
+    $ecartRepUv = null;
+    if (!$existingSes) {
+        $stPrev = $pdo->prepare(
+            "SELECT id, solde_ferm_especes, solde_ferm_uv
+             FROM sessions
+             WHERE tete_de_pont_id = :tdp
+               AND statut = 'fermee'
+               AND id <> :id
+               AND (journee < :j1 OR (journee = :j2 AND numero < :num))
+             ORDER BY journee DESC, numero DESC, closed_at DESC
+             LIMIT 1"
+        );
+        $stPrev->execute([':tdp' => $tdpId, ':id' => $id, ':j1' => $journee, ':j2' => $journee, ':num' => $numero]);
+        $prev = $stPrev->fetch();
+        if ($prev) {
+            $prevId = (string) $prev['id'];
+            if ($prev['solde_ferm_especes'] !== null) {
+                $refEsp = (int) $prev['solde_ferm_especes'];
+                $ecartRepEsp = $ouvEsp - $refEsp;
+            }
+            if ($prev['solde_ferm_uv'] !== null) {
+                $refUv = (int) $prev['solde_ferm_uv'];
+                $ecartRepUv = $ouvUv - $refUv;
+            }
+        }
+    }
 
     $stmt = $pdo->prepare(
         'INSERT INTO sessions (
@@ -568,12 +774,16 @@ function apply_session_mutation(PDO $pdo, array $user, array $p, string $serverT
             opened_at, closed_at, opened_by, opened_by_name, closed_by, closed_by_name,
             solde_ouv_especes, solde_ouv_uv, solde_ferm_especes, solde_ferm_uv,
             theorique_especes, theorique_uv, ecart_especes, ecart_uv,
+            previous_session_id, report_ref_especes, report_ref_uv,
+            ecart_report_especes, ecart_report_uv, motif_report,
             note, updated_at, server_updated_at
         ) VALUES (
             :id, :journee, :tdp, :num, :lib, :statut,
             :oat, :cat, :oby, :obn, :cby, :cbn,
             :oe, :ou, :fe, :fu,
             :te, :tu, :ee, :eu,
+            :prev, :rre, :rru,
+            :ere, :eru, :mrep,
             :note, :upd, :srv
         )
         ON CONFLICT (id) DO UPDATE SET
@@ -582,8 +792,6 @@ function apply_session_mutation(PDO $pdo, array $user, array $p, string $serverT
             closed_at          = EXCLUDED.closed_at,
             closed_by          = EXCLUDED.closed_by,
             closed_by_name     = EXCLUDED.closed_by_name,
-            solde_ouv_especes  = EXCLUDED.solde_ouv_especes,
-            solde_ouv_uv       = EXCLUDED.solde_ouv_uv,
             solde_ferm_especes = EXCLUDED.solde_ferm_especes,
             solde_ferm_uv      = EXCLUDED.solde_ferm_uv,
             theorique_especes  = EXCLUDED.theorique_especes,
@@ -617,6 +825,12 @@ function apply_session_mutation(PDO $pdo, array $user, array $p, string $serverT
         ':tu'      => $theoUv,
         ':ee'      => $ecartEsp,
         ':eu'      => $ecartUv,
+        ':prev'    => $prevId,
+        ':rre'     => $refEsp,
+        ':rru'     => $refUv,
+        ':ere'     => $ecartRepEsp,
+        ':eru'     => $ecartRepUv,
+        ':mrep'    => $motifReport,
         ':note'    => $note,
         ':upd'     => $updatedAt,
         ':srv'     => $serverTime,
@@ -626,7 +840,15 @@ function apply_session_mutation(PDO $pdo, array $user, array $p, string $serverT
     $sesSum = $statut === 'fermee'
         ? "Fermeture {$libelle} ({$journee}) · Ferm. Esp " . number_format((int) $fermEsp, 0, ',', ' ') . ' F / UV ' . number_format((int) $fermUv, 0, ',', ' ') . " F (Écarts Esp {$ecartEsp} F / UV {$ecartUv} F)"
         : "Ouverture {$libelle} ({$journee}) · Ouv. Esp " . number_format($ouvEsp, 0, ',', ' ') . ' F / UV ' . number_format($ouvUv, 0, ',', ' ') . ' F';
-    audit_log($pdo, $user, $sesAction, 'session', $id, $sesSum, ['statut' => $statut, 'ouv_esp' => $ouvEsp, 'ouv_uv' => $ouvUv, 'ferm_esp' => $fermEsp, 'ferm_uv' => $fermUv], $tdpId);
+    if (($ecartRepEsp !== null && $ecartRepEsp !== 0) || ($ecartRepUv !== null && $ecartRepUv !== 0)) {
+        $sesSum .= ' · ÉCART DE REPORT Esp ' . number_format((int) $ecartRepEsp, 0, ',', ' ')
+            . ' F / UV ' . number_format((int) $ecartRepUv, 0, ',', ' ') . ' F'
+            . ($motifReport !== '' ? " — Motif : {$motifReport}" : ' — SANS MOTIF');
+    }
+    audit_log($pdo, $user, $sesAction, 'session', $id, $sesSum, [
+        'statut' => $statut, 'ouv_esp' => $ouvEsp, 'ouv_uv' => $ouvUv, 'ferm_esp' => $fermEsp, 'ferm_uv' => $fermUv,
+        'previous_session_id' => $prevId, 'ecart_report_esp' => $ecartRepEsp, 'ecart_report_uv' => $ecartRepUv, 'motif_report' => $motifReport,
+    ], $tdpId);
 }
 
 function apply_cloture_mutation(PDO $pdo, array $user, array $p, string $serverTime): void
@@ -945,6 +1167,8 @@ function fetch_sync_changes(PDO $pdo, ?string $since, array $user): array
                     opened_at, closed_at, opened_by_name, closed_by_name,
                     solde_ouv_especes, solde_ouv_uv, solde_ferm_especes, solde_ferm_uv,
                     theorique_especes, theorique_uv, ecart_especes, ecart_uv,
+                    previous_session_id, report_ref_especes, report_ref_uv,
+                    ecart_report_especes, ecart_report_uv, motif_report,
                     note, updated_at
              FROM sessions
              WHERE journee >= :cutoff {$tdpFilterCol}
@@ -1011,6 +1235,8 @@ function fetch_sync_changes(PDO $pdo, ?string $since, array $user): array
                     opened_at, closed_at, opened_by_name, closed_by_name,
                     solde_ouv_especes, solde_ouv_uv, solde_ferm_especes, solde_ferm_uv,
                     theorique_especes, theorique_uv, ecart_especes, ecart_uv,
+                    previous_session_id, report_ref_especes, report_ref_uv,
+                    ecart_report_especes, ecart_report_uv, motif_report,
                     note, updated_at
              FROM sessions
              WHERE server_updated_at >= :since {$tdpFilterCol}
@@ -1070,6 +1296,10 @@ function fetch_sync_changes(PDO $pdo, ?string $since, array $user): array
         $s['theorique_uv'] = $s['theorique_uv'] !== null ? (int) $s['theorique_uv'] : null;
         $s['ecart_especes'] = $s['ecart_especes'] !== null ? (int) $s['ecart_especes'] : null;
         $s['ecart_uv'] = $s['ecart_uv'] !== null ? (int) $s['ecart_uv'] : null;
+        foreach (['report_ref_especes', 'report_ref_uv', 'ecart_report_especes', 'ecart_report_uv'] as $k) {
+            $s[$k] = isset($s[$k]) && $s[$k] !== null ? (int) $s[$k] : null;
+        }
+        $s['motif_report'] = (string) ($s['motif_report'] ?? '');
     }
     unset($s);
 

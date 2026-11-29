@@ -77,6 +77,30 @@ CREATE INDEX IF NOT EXISTS idx_sessions_journee_tdp
 CREATE INDEX IF NOT EXISTS idx_sessions_server_updated
     ON sessions (server_updated_at);
 
+-- Écart de report : différence entre le solde d'ouverture d'une session
+-- et le solde de fermeture compté de la session précédente (même tête de pont).
+-- Calculé par le serveur à la création de la session.
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS previous_session_id VARCHAR(64) NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS report_ref_especes BIGINT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS report_ref_uv BIGINT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ecart_report_especes BIGINT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS ecart_report_uv BIGINT NULL;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS motif_report TEXT NOT NULL DEFAULT '';
+
+-- Une seule session par jour et par tête de pont (garantie base de données).
+-- L'index n'est créé que si l'historique ne contient pas déjà plusieurs sessions
+-- le même jour ; sinon un avis est affiché et la règle reste appliquée par l'API.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM sessions GROUP BY journee, tete_de_pont_id HAVING COUNT(*) > 1
+    ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS uq_sessions_one_per_day ON sessions (journee, tete_de_pont_id);
+    ELSE
+        RAISE NOTICE 'Plusieurs sessions le même jour dans l''historique : index unique non créé (règle appliquée par l''API).';
+    END IF;
+END $$;
+
 CREATE TABLE IF NOT EXISTS operations (
     id                  VARCHAR(64) PRIMARY KEY,
     journee             DATE NOT NULL,

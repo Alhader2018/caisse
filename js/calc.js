@@ -237,8 +237,48 @@ export function getReglementLabel(typeOp, reglement) {
   return reglement || '—';
 }
 
+/**
+ * Une opération refusée par le serveur n'existe pas dans le registre officiel :
+ * elle ne doit jamais être comptée dans la caisse, le stock UV ou les dettes.
+ */
+export function isRejectedOp(op) {
+  return Boolean(op) && op._sync_status === 'rejected';
+}
+
 export function isValidatedOp(op) {
-  return Boolean(op) && !op.deleted_at && (op.statut || 'validee') === 'validee';
+  return Boolean(op) && !op.deleted_at && !isRejectedOp(op) && (op.statut || 'validee') === 'validee';
+}
+
+/**
+ * Une opération est verrouillée si elle appartient à une session fermée.
+ * `sessionsById` : Map id → session.
+ */
+export function isOpLocked(op, sessionsById) {
+  if (!op || !op.session_id || !sessionsById) return false;
+  const ses = sessionsById.get(op.session_id);
+  return Boolean(ses) && ses.statut === 'fermee';
+}
+
+/**
+ * Écart de report : solde d'ouverture saisi − solde de fermeture compté de la session précédente.
+ * Retourne null pour chaque valeur quand il n'y a pas de référence.
+ */
+export function computeReportGap(previousClosedSession, ouvEsp, ouvUv) {
+  if (!previousClosedSession) return { esp: null, uv: null, refEsp: null, refUv: null };
+  const refEsp =
+    previousClosedSession.solde_ferm_especes !== null && previousClosedSession.solde_ferm_especes !== undefined
+      ? Number(previousClosedSession.solde_ferm_especes)
+      : null;
+  const refUv =
+    previousClosedSession.solde_ferm_uv !== null && previousClosedSession.solde_ferm_uv !== undefined
+      ? Number(previousClosedSession.solde_ferm_uv)
+      : null;
+  return {
+    refEsp,
+    refUv,
+    esp: refEsp !== null && ouvEsp !== null && ouvEsp !== undefined ? Number(ouvEsp) - refEsp : null,
+    uv: refUv !== null && ouvUv !== null && ouvUv !== undefined ? Number(ouvUv) - refUv : null,
+  };
 }
 
 export function getRoleLabel(role) {
@@ -345,6 +385,7 @@ export function findPotentialDuplicate(candidate, dayOperations) {
   return (dayOperations || []).find(
     (op) =>
       !op.deleted_at &&
+      !isRejectedOp(op) &&
       (op.statut || 'validee') !== 'annulee' &&
       (!candidate.id || op.id !== candidate.id) &&
       op.type_op === candidate.type_op &&
@@ -556,7 +597,7 @@ export function validateOperationFunds(
   { activeSession = null, daySessions = [], includePending = false } = {}
 ) {
   const isCountedOp = (op) => {
-    if (!op || op.deleted_at) return false;
+    if (!op || op.deleted_at || isRejectedOp(op)) return false;
     const st = op.statut || 'validee';
     return includePending ? st === 'validee' || st === 'en_attente' : st === 'validee';
   };

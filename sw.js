@@ -1,4 +1,4 @@
-const CACHE_NAME = 'caisse-uv-shell-v27';
+const CACHE_NAME = 'caisse-uv-shell-v28';
 
 const APP_SHELL = [
   './',

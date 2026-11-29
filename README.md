@@ -60,11 +60,14 @@ Application web progressive (**PWA**) fonctionnant **100 % hors ligne** (Indexed
   1. Ouvrez `https://votredomaine.com/scripts/setup.php`
   2. Saisissez votre `setup_key`, choisissez l'identifiant et le mot de passe du compte administrateur, puis validez.
   3. **Important sécurité** : supprimez `scripts/setup.php` juste après l'installation !
-- **Méthode alternative (SSH / Terminal cPanel)** :
+- **Méthode recommandée en production (Terminal cPanel / SSH)** : crée les tables et **uniquement** le compte administrateur (aucun compte de démonstration). Un mot de passe fort est généré et affiché une seule fois.
   ```bash
-  php scripts/setup.php admin "Administrateur" "VotreMotDePasseFort"
-  rm scripts/setup.php
+  cd ~/public_html
+  php scripts/seed_admin.php admin "Prénom Nom"
+  # Réinitialiser plus tard le mot de passe admin :
+  php scripts/seed_admin.php admin "Prénom Nom" --reset
   ```
+  Les comptes tête de pont et agents de saisie se créent ensuite dans l'application (Paramètres → Utilisateurs).
 
 ### 6. Utiliser hors ligne (Installation PWA)
 1. Connectez-vous une première fois en ligne avec votre compte.

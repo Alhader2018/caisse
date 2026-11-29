@@ -43,6 +43,21 @@ foreach ($alterCols as $col => $def) {
     }
 }
 
+$sesCols = array_column($pdo->query('PRAGMA table_info(sessions)')->fetchAll(), 'name');
+$sesAlterCols = [
+    'previous_session_id'  => 'TEXT NULL',
+    'report_ref_especes'   => 'INTEGER NULL',
+    'report_ref_uv'        => 'INTEGER NULL',
+    'ecart_report_especes' => 'INTEGER NULL',
+    'ecart_report_uv'      => 'INTEGER NULL',
+    'motif_report'         => "TEXT NOT NULL DEFAULT ''",
+];
+foreach ($sesAlterCols as $col => $def) {
+    if (!in_array($col, $sesCols, true)) {
+        $pdo->exec("ALTER TABLE sessions ADD COLUMN {$col} {$def}");
+    }
+}
+
 $now = iso_utc_now();
 
 // Comptes par défaut (noms maliens, mot de passe local : test1234)
