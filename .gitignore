@@ -1,0 +1,20 @@
+# Secrets & configuration locale (ne jamais versionner)
+api/config.local.php
+.env
+
+# Bases de données locales de test
+database/*.sqlite
+database/*.sqlite-journal
+database/*.db
+
+# Journaux / temporaires
+*.log
+tmp/
+.cache/
+
+# Éditeurs / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

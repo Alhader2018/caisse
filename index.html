@@ -1,0 +1,1201 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#000000">
+  <title>Caisse UV de la tête de pont</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg">
+  <link rel="stylesheet" href="css/app.css?v=27">
+</head>
+<body>
+
+  <!-- ==================== ÉCRAN DE CONNEXION ==================== -->
+  <section id="authScreen" class="auth-screen hidden">
+    <div class="auth-card">
+      <div class="auth-logo">
+        <img src="icons/icon.svg" alt="Caisse UV">
+        <div>
+          <h1>Caisse UV de la tête de pont</h1>
+          <p>Registre partagé · Fonctionne hors ligne</p>
+        </div>
+      </div>
+
+      <div id="authError" class="auth-error hidden"></div>
+
+      <form id="loginForm">
+        <div class="field" style="margin-bottom:12px">
+          <label for="loginUsername">Identifiant</label>
+          <input id="loginUsername" name="username" type="text" autocomplete="username" placeholder="ex. admin, tdp ou agent" required>
+        </div>
+        <div class="field" style="margin-bottom:16px">
+          <label for="loginPassword">Mot de passe</label>
+          <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <button id="loginSubmitBtn" type="submit" class="btn btn-primary" style="width:100%;height:44px">
+          Se connecter au registre partagé
+        </button>
+      </form>
+
+      <div class="auth-divider">ou</div>
+
+      <button id="offlineDemoBtn" type="button" class="btn" style="width:100%">
+        Continuer en mode local (hors ligne)
+      </button>
+      <p class="hint" style="margin-top:8px;text-align:center">
+        Les données saisies restent sur cet appareil et pourront être synchronisées après connexion.
+      </p>
+    </div>
+  </section>
+
+  <!-- ==================== APPLICATION PRINCIPALE ==================== -->
+  <div id="appShell" class="app-shell hidden">
+
+    <!-- En-tête noir style Orange (barre utilitaire + navigation) -->
+    <div class="orange-header-band no-print">
+      <div class="orange-header-inner">
+        <header id="slimTopbar" class="slim-topbar">
+          <div class="slim-left">
+            <span class="slim-brand">Caisse UV</span>
+            <span class="slim-sep">|</span>
+            <input id="journeeInput" class="slim-control" type="date" aria-label="Journée" title="Journée">
+            <select id="tdpSelect" class="slim-control" aria-label="Tête de pont" title="Tête de pont"></select>
+            <button id="topSessionBadge" type="button" class="slim-session-pill closed" title="Gérer les sessions">Aucune session</button>
+          </div>
+
+          <div class="slim-right">
+            <button id="syncNowBtn" type="button" class="sync-mini" title="Cliquer pour synchroniser">
+              <span id="syncPill" class="sync-dot-wrap" data-status="connecting">
+                <span class="sync-dot"></span>
+                <span id="syncText">Connexion…</span>
+              </span>
+            </button>
+            <span class="slim-sep">|</span>
+            <span id="userPill" class="slim-user"></span>
+            <button id="openSettingsBtn" type="button" class="slim-btn">Paramètres</button>
+            <button id="printBtn" type="button" class="slim-btn">Imprimer</button>
+            <button id="logoutBtn" type="button" class="slim-btn">Quitter</button>
+          </div>
+        </header>
+
+        <nav id="mainTabsNav" class="main-tabs" role="tablist">
+          <div class="orange-brand-square" title="Caisse UV">
+            <span>UV</span>
+            <i aria-hidden="true"></i>
+          </div>
+          <button type="button" class="main-tab active" data-main-tab="saisie" role="tab" aria-selected="true">Saisie</button>
+          <button type="button" class="main-tab" data-main-tab="journal" role="tab" aria-selected="false">
+            Journal <span id="journalNavBadge" class="nav-count-badge hidden">0</span>
+          </button>
+          <button type="button" class="main-tab" data-main-tab="validation" role="tab" aria-selected="false">
+            Opérations <span id="pendingNavBadge" class="nav-count-badge hidden">0</span>
+          </button>
+          <button type="button" class="main-tab" data-main-tab="sessions" role="tab" aria-selected="false">Sessions</button>
+          <button type="button" class="main-tab" data-main-tab="pdv" role="tab" aria-selected="false">Comptes PDV</button>
+          <button type="button" class="main-tab" data-main-tab="reconcile" role="tab" aria-selected="false">Rapprochement opérateur</button>
+          <button type="button" class="main-tab" data-main-tab="reclamations" role="tab" aria-selected="false">
+            Réclamations <span id="reclamationsNavBadge" class="nav-count-badge hidden">0</span>
+          </button>
+          <button type="button" class="main-tab" data-main-tab="bilan" role="tab" aria-selected="false">Bilan</button>
+          <button type="button" class="main-tab" data-main-tab="dashboard" role="tab" aria-selected="false">Tableau de bord</button>
+          <button id="toggleTopbarBtn" type="button" class="topbar-toggle-btn" title="Masquer / afficher la barre du haut" aria-expanded="true">▲ Masquer</button>
+        </nav>
+      </div>
+    </div>
+
+    <div class="app-content-wrap">
+      <!-- Bandeau d'impression -->
+      <div id="printMeta" class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px"></div>
+
+      <div class="tab-surface">
+
+      <!-- ==================== ONGLET 1 : SAISIE ET JOURNAL ==================== -->
+      <section class="tab-panel" data-tab-panel="saisie">
+        <div class="saisie-container no-print">
+
+          <div id="fundsAlertBanner" class="funds-alert-banner hidden">
+            <div>
+              <strong id="fundsAlertTitle">Session non ouverte</strong>
+              <span id="fundsAlertDetail" class="funds-alert-sub">Ouvrez une session avec les soldes d'ouverture espèces et UV avant de saisir.</span>
+            </div>
+            <button id="goArreteBtn" type="button" class="btn btn-sm btn-primary">Ouvrir une session →</button>
+          </div>
+
+          <div id="editingBanner" class="editing-banner hidden">
+            <span>Modification d'une opération existante</span>
+            <button id="opCancelEditBtn" type="button" class="btn btn-sm">Annuler</button>
+          </div>
+
+          <form id="opForm">
+            <input type="hidden" name="id" value="">
+            <input type="hidden" id="typeOpInput" name="type_op" value="achat_uv">
+            <input type="hidden" id="reglementInput" name="reglement" value="especes">
+
+            <!-- 2 rangées de 5 boutons d'opérations -->
+            <div id="opTilesRow1" class="op-tiles-row">
+              <button type="button" class="op-tile op-tile-row1 active" data-tile-key="achat_uv:especes" data-accent="green">
+                <span class="op-tile-title">Achat</span>
+                <span class="op-tile-sub">payé en espèces</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row1" data-tile-key="achat_uv:credit" data-accent="green">
+                <span class="op-tile-title">Achat</span>
+                <span class="op-tile-sub">à crédit</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row1" data-tile-key="retour_uv:especes" data-accent="red">
+                <span class="op-tile-title">Retour</span>
+                <span class="op-tile-sub">remboursé en espèces</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row1" data-tile-key="retour_uv:reglement_dette" data-accent="none">
+                <span class="op-tile-title">Retour</span>
+                <span class="op-tile-sub">paiement en UV</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row1" data-tile-key="annulation_uv:aucun" data-accent="none">
+                <span class="op-tile-title">Retour</span>
+                <span class="op-tile-sub">annule un doublon</span>
+              </button>
+            </div>
+            <div id="opTilesRow2" class="op-tiles-row">
+              <button type="button" class="op-tile op-tile-row2" data-tile-key="reglement_especes:especes" data-accent="none">
+                <span class="op-tile-title">Dette encaissée</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row2" data-tile-key="appro_uv:banque" data-accent="none">
+                <span class="op-tile-title">Réception d'UV</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row2" data-tile-key="envoi_uv:banque" data-accent="none">
+                <span class="op-tile-title">Envoi d'UV</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row2" data-tile-key="depot_caisse:especes" data-accent="none">
+                <span class="op-tile-title">Sortie de caisse</span>
+              </button>
+              <button type="button" class="op-tile op-tile-row2" data-tile-key="apport_caisse:especes" data-accent="none">
+                <span class="op-tile-title">Entrée de caisse</span>
+              </button>
+            </div>
+
+            <!-- Explication contextuelle du bouton sélectionné -->
+            <div id="opExplainBar" class="op-explain-bar" aria-live="polite">
+              <span id="opExplainText" class="op-explain-text">Le PDV achète des UV et paie immédiatement en espèces.</span>
+              <span id="opExplainImpacts" class="op-explain-impacts">
+                <span class="impact-chip impact-up">Caisse +</span>
+                <span class="impact-chip impact-down">Stock UV −</span>
+                <span class="impact-chip impact-neutral">Dette PDV : inchangée</span>
+              </span>
+            </div>
+
+            <!-- 2 grands champs côte à côte -->
+            <div class="big-inputs-grid">
+              <div class="big-field" id="pdvFieldWrap">
+                <label for="pdvInput">Numéro du PDV</label>
+                <input id="pdvInput" class="big-input" name="pdv_numero" type="text" inputmode="numeric" maxlength="11" list="pdvDatalist" placeholder="7x xx xx xx" autocomplete="off">
+                <datalist id="pdvDatalist"></datalist>
+                <div id="pdvLookupHint" class="field-helper"></div>
+                <div id="pdvGuardBar" class="inline-guard hidden"></div>
+                <div id="pdvDebtAlert" class="inline-guard hidden"></div>
+              </div>
+
+              <div class="big-field hidden" id="compteFieldWrap">
+                <label id="compteLabel" for="compteInput">Compte / origine</label>
+                <select id="compteTdpSelect" class="big-input big-select hidden" aria-label="Tête de pont ou compte"></select>
+                <input id="compteInput" class="big-input" name="compte_libelle" type="text" placeholder="Opérateur / Banque">
+                <label id="autoReceiveTdpWrap" class="checkbox-row hidden" style="margin-top:6px;font-size:12.5px">
+                  <input id="autoReceiveTdpCheck" type="checkbox">
+                  <span id="autoReceiveTdpLabel">Créer aussi la réception d'UV chez cette tête de pont</span>
+                </label>
+                <div id="compteHelper" class="field-helper muted">Opération hors PDV</div>
+              </div>
+
+              <div class="big-field">
+                <label for="montantInput">Montant (F)</label>
+                <input id="montantInput" class="big-input big-input-amount" name="montant" type="text" inputmode="numeric" placeholder="0" autocomplete="off" required>
+                <div id="montantPreview" class="field-helper muted"></div>
+                <div id="thousandsGuard" class="inline-guard hidden"></div>
+              </div>
+            </div>
+
+            <!-- 12 montants rapides (2 rangées de 6) -->
+            <div id="quickAmountsGrid" class="quick-amounts">
+              <button type="button" class="quick-amt-btn" data-quick-amt="100000">100 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="200000">200 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="250000">250 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="300000">300 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="500000">500 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="700000">700 000</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="1000000">1 M</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="1500000">1,5 M</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="2000000">2 M</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="3000000">3 M</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="5000000">5 M</button>
+              <button type="button" class="quick-amt-btn" data-quick-amt="10000000">10 M</button>
+            </div>
+
+            <!-- Boutons Enregistrer + Effacer -->
+            <div class="saisie-actions">
+              <button id="opSubmitBtn" type="submit" class="btn-save-main">Enregistrer</button>
+              <button id="opClearBtn" type="button" class="btn-clear-main">Effacer</button>
+            </div>
+
+            <!-- Détails facultatifs -->
+            <details id="extraDetails" class="extra-details">
+              <summary>Heure, référence opérateur, commentaire</summary>
+              <div class="extra-body">
+                <div class="form-grid-3">
+                  <div class="field">
+                    <label for="heureInput">Heure (vide = maintenant)</label>
+                    <input id="heureInput" name="heure" type="time">
+                  </div>
+                  <div class="field">
+                    <label for="refInput">Référence opérateur</label>
+                    <input id="refInput" name="reference_op" type="text" placeholder="Ex. PP261128.1432.A1234">
+                  </div>
+                  <div class="field">
+                    <label for="commentaireInput">Commentaire</label>
+                    <input id="commentaireInput" name="commentaire" type="text" placeholder="Note libre (facultatif)">
+                  </div>
+                </div>
+              </div>
+            </details>
+          </form>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 1B : JOURNAL DU JOUR ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="journal">
+        <div class="section-header">
+          <div>
+            <h2>Journal du jour <span id="journalCount" class="badge badge-muted" style="margin-left:6px">0</span></h2>
+            <p class="hint" style="margin:2px 0 0">Suivi en direct de l'état de chaque opération (en attente, validée ou annulée).</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <button id="journalRefreshBtn" type="button" class="btn btn-sm">Actualiser</button>
+            <button id="exportJournalCsvBtn" type="button" class="btn btn-sm">Exporter CSV</button>
+          </div>
+        </div>
+
+        <div class="val-toolbar no-print">
+          <div id="journalStatusTabs" class="tabs-row" style="margin:0">
+            <button type="button" class="tab-btn active" data-journal-status="all">Toutes (<span id="jCountAll">0</span>)</button>
+            <button type="button" class="tab-btn" data-journal-status="en_attente">En attente (<span id="jCountPending">0</span>)</button>
+            <button type="button" class="tab-btn" data-journal-status="validee">Validées (<span id="jCountValidated">0</span>)</button>
+            <button type="button" class="tab-btn" data-journal-status="annulee">Annulées (<span id="jCountCancelled">0</span>)</button>
+          </div>
+          <input id="journalFilter" type="search" placeholder="Filtrer PDV, montant, motif…" style="max-width:250px">
+        </div>
+
+        <div class="journal-datetime-bar no-print">
+          <label>Du <input id="journalDateFrom" type="date"></label>
+          <label>au <input id="journalDateTo" type="date"></label>
+          <label>De <input id="journalTimeFrom" type="time"></label>
+          <label>à <input id="journalTimeTo" type="time"></label>
+          <button id="journalResetDtBtn" type="button" class="btn btn-sm">Réinitialiser</button>
+          <span id="journalRangeHint" class="hint" style="margin:0"></span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Heure</th>
+                <th>État / Session</th>
+                <th>Opération</th>
+                <th>PDV / compte</th>
+                <th class="num">Montant</th>
+                <th>Règlement</th>
+                <th>Réf.</th>
+                <th class="no-print" style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="journalBody">
+              <tr><td colspan="8" class="empty-cell">Aucune opération enregistrée pour cette journée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 2 : SESSIONS ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="sessions">
+        <div class="section-header">
+          <div>
+            <h2>Sessions de caisse</h2>
+            <p class="hint" style="margin:2px 0 0">Ouvrez une session avec les soldes d'ouverture (espèces et UV), puis fermez-la pour calculer les écarts et imprimer la fiche.</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <select id="sessionsScopeSelect" style="width:auto">
+              <option value="day">Journée sélectionnée</option>
+              <option value="all">Historique de cette tête de pont</option>
+            </select>
+            <button id="printSessionsTableBtn" type="button" class="btn btn-sm">Imprimer le tableau</button>
+            <button id="openNewSessionModalBtn" type="button" class="btn btn-sm btn-primary">+ Nouvelle session</button>
+            <button id="openCloseSessionModalBtn" type="button" class="btn btn-sm btn-danger hidden">Fermer la session</button>
+          </div>
+        </div>
+
+        <!-- Bandeau compact de la session ouverte -->
+        <div id="activeSessionBanner" class="session-action-card session-open-card hidden no-print">
+          <div class="session-open-head">
+            <div>
+              <span class="badge badge-ok" style="margin-right:6px">Session ouverte</span>
+              <strong id="activeSessionTitle">Session #1</strong>
+              <span id="activeSessionMeta" class="hint" style="margin:0 0 0 8px"></span>
+              <div class="session-live-kpis" style="margin-top:8px">
+                <span>Théorique espèces : <strong id="activeSessionTheoEsp">0 F</strong></span>
+                <span>Théorique UV : <strong id="activeSessionTheoUv">0 F</strong></span>
+                <span>Opérations : <strong id="activeSessionOpsCount">0</strong></span>
+              </div>
+            </div>
+            <div class="session-banner-actions">
+              <button id="printActiveSessionBtn" type="button" class="btn btn-sm">Imprimer la fiche</button>
+              <button id="bannerCloseSessionBtn" type="button" class="btn btn-sm btn-danger">Fermer la session</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tableau des sessions -->
+        <div class="table-wrap" style="margin-top:16px">
+          <table>
+            <thead>
+              <tr>
+                <th>Session</th>
+                <th class="num">Ouv. espèces</th>
+                <th class="num">Ouv. UV</th>
+                <th class="num">Ferm. espèces</th>
+                <th class="num">Ferm. UV</th>
+                <th class="num">Écart espèces</th>
+                <th class="num">Écart UV</th>
+                <th class="no-print" style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="sessionsTableBody">
+              <tr><td colspan="8" class="empty-cell">Aucune session enregistrée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 3 : VALIDATION (TÊTE DE PONT / TABLETTE) ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="validation">
+        <div class="val-header">
+          <div>
+            <h2>Opérations</h2>
+            <p class="hint" style="margin:2px 0 0">Opérations saisies par ordre d'arrivée. Touchez « Validé » pour exécuter ou « Annuler » pour rejeter.</p>
+          </div>
+          <div class="val-header-right no-print">
+            <div class="val-balances-bar">
+              <span class="val-bal-chip">Espèces dispo : <strong id="valAvailEsp">—</strong></span>
+              <span class="val-bal-chip">UV dispo : <strong id="valAvailUv">—</strong></span>
+            </div>
+            <button id="valRefreshBtn" type="button" class="btn btn-sm">Actualiser</button>
+          </div>
+        </div>
+
+        <div id="valNoSessionBanner" class="funds-alert-banner hidden no-print">
+          <div>
+            <strong>Session non ouverte</strong>
+            <span class="funds-alert-sub">Ouvrez d'abord une session dans « Sessions » pour pouvoir valider les opérations.</span>
+          </div>
+          <button id="valGoSessionsBtn" type="button" class="btn btn-sm btn-primary">Ouvrir une session →</button>
+        </div>
+
+        <div class="val-toolbar no-print">
+          <div id="valFilterTabs" class="tabs-row" style="margin:0">
+            <button type="button" class="tab-btn active" data-val-filter="en_attente">En attente (<span id="valCountPending">0</span>)</button>
+            <button type="button" class="tab-btn" data-val-filter="validee">Validées (<span id="valCountValidated">0</span>)</button>
+            <button type="button" class="tab-btn" data-val-filter="annulee">Annulées (<span id="valCountCancelled">0</span>)</button>
+            <button type="button" class="tab-btn" data-val-filter="all">Toutes</button>
+          </div>
+          <div id="valPendingTotal" class="val-pending-total">Total en attente : <strong>0 F</strong></div>
+        </div>
+
+        <div class="table-wrap val-table-wrap">
+          <table class="val-table">
+            <thead>
+              <tr>
+                <th>Numéro</th>
+                <th class="num">Montant</th>
+                <th>Type opération</th>
+                <th class="no-print" style="text-align:right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="validationTableBody">
+              <tr><td colspan="4" class="empty-cell">Aucune opération en attente de validation.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 3 : COMPTES PDV ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="pdv">
+        <div class="section-header">
+          <div>
+            <h2>Comptes des PDV &amp; suivi des impayés</h2>
+            <p class="hint" style="margin:2px 0 0">Dette = UV reçues − annulé − payé espèces − payé en UV (toutes têtes de pont confondues).</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="exportUnpaidCsvBtn" type="button" class="btn btn-sm btn-danger hidden">Exporter impayés (CSV)</button>
+            <button id="exportPdvCsvBtn" type="button" class="btn btn-sm hidden">Exporter tout (CSV)</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="margin-bottom:14px">
+          <article class="kpi-card">
+            <div class="kpi-label">Total dettes impayées</div>
+            <div id="pdvKpiDebt" class="kpi-value" style="color:var(--danger)">0 F</div>
+            <div id="pdvKpiDebtMeta" class="kpi-meta">0 PDV débiteur</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Non retournés (sans paiement)</div>
+            <div id="pdvKpiUnreturned" class="kpi-value" style="color:var(--danger)">0</div>
+            <div id="pdvKpiUnreturnedMeta" class="kpi-meta">Montant : 0 F</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">En retard (≥ 3 jours)</div>
+            <div id="pdvKpiOverdue" class="kpi-value" style="color:var(--warning)">0</div>
+            <div id="pdvKpiOverdueMeta" class="kpi-meta">À relancer en priorité</div>
+          </article>
+        </div>
+
+        <div class="inline-controls no-print">
+          <div class="field">
+            <label for="pdvScopeSelect">Périmètre</label>
+            <select id="pdvScopeSelect">
+              <option value="all">Tout l'historique (recommandé)</option>
+              <option value="range">Période précise (62 j max)</option>
+            </select>
+          </div>
+          <div id="pdvDateInputsWrap" class="hidden" style="display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end">
+            <div class="field">
+              <label for="pdvFromInput">Du</label>
+              <input id="pdvFromInput" type="date">
+            </div>
+            <div class="field">
+              <label for="pdvToInput">Au</label>
+              <input id="pdvToInput" type="date">
+            </div>
+          </div>
+          <button id="calcPdvBtn" type="button" class="btn btn-primary">Actualiser</button>
+          <span id="pdvSourceBadge" class="badge badge-muted hidden"></span>
+        </div>
+
+        <div class="val-toolbar no-print" style="margin-top:10px">
+          <div id="pdvFilterTabs" class="tabs-row" style="margin:0">
+            <button type="button" class="tab-btn active" data-pdv-filter="debtors">Avec dette (<span id="pdvCountDebtors">0</span>)</button>
+            <button type="button" class="tab-btn" data-pdv-filter="unreturned">Non retournés (<span id="pdvCountUnreturned">0</span>)</button>
+            <button type="button" class="tab-btn" data-pdv-filter="overdue">En retard ≥ 3j (<span id="pdvCountOverdue">0</span>)</button>
+            <button type="button" class="tab-btn" data-pdv-filter="all">Tous (<span id="pdvCountAll">0</span>)</button>
+          </div>
+          <input id="pdvSearchInput" type="search" placeholder="Filtrer PDV, nom, tél, TDP…" style="max-width:250px">
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>PDV / Responsable</th>
+                <th>Dernier crédit</th>
+                <th>Dernier retour</th>
+                <th class="num">UV reçues</th>
+                <th class="num">Payé (Esp. / UV)</th>
+                <th class="num">Annulé</th>
+                <th class="num">Reste dû</th>
+                <th class="no-print" style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="pdvAccountsBody">
+              <tr><td colspan="8" class="empty-cell">Chargement des comptes PDV…</td></tr>
+            </tbody>
+            <tfoot id="pdvAccountsFoot" class="hidden"></tfoot>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 4 : RAPPROCHEMENT OPÉRATEUR ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="reconcile">
+        <div class="section-header">
+          <h2>Rapprochement avec l'opérateur</h2>
+        </div>
+        <p class="hint">Extraction de l'opérateur (.xlsx, un onglet par tête de pont)</p>
+
+        <div id="reconcileDropzone" class="dropzone">
+          <input id="operatorFileInput" type="file" accept=".xlsx,.csv,.tsv,.txt">
+          <p style="margin:0 0 10px;font-weight:600">
+            Chargez le fichier « Ops du jour ». Il reste sur cet appareil : seul le résultat s'affiche ici.
+          </p>
+          <button id="pickOperatorFileBtn" type="button" class="btn btn-primary btn-sm">
+            Choisir le fichier « Ops du jour » (.xlsx / .csv)
+          </button>
+        </div>
+
+        <div id="reconcileWorkspace" class="hidden" style="margin-top:16px">
+          <div class="inline-controls">
+            <div class="field" style="min-width:220px">
+              <label for="sheetSelect">Onglet du classeur</label>
+              <select id="sheetSelect"></select>
+            </div>
+            <div class="field">
+              <label for="colRefSelect">Col. Référence</label>
+              <select id="colRefSelect"></select>
+            </div>
+            <div class="field">
+              <label for="colPdvSelect">Col. PDV</label>
+              <select id="colPdvSelect"></select>
+            </div>
+            <div class="field">
+              <label for="colMontantSelect">Col. Montant</label>
+              <select id="colMontantSelect"></select>
+            </div>
+            <button id="clearReconcileBtn" type="button" class="btn btn-sm">Fermer le fichier</button>
+          </div>
+
+          <div id="reconcileSummary" class="reconcile-summary"></div>
+
+          <div id="reconcileTabs" class="tabs-row">
+            <button type="button" class="tab-btn active" data-rec-tab="missing_journal">Manquantes dans le journal</button>
+            <button type="button" class="tab-btn" data-rec-tab="mismatches">Écarts / anomalies</button>
+            <button type="button" class="tab-btn" data-rec-tab="missing_operator">Absentes chez l'opérateur</button>
+            <button type="button" class="tab-btn" data-rec-tab="matched">Rapprochées</button>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead id="reconcileHead"></thead>
+              <tbody id="reconcileBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 6 : RÉCLAMATIONS (SIMPLIFIÉ) ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="reclamations">
+        <div class="section-header">
+          <div>
+            <h2>Réclamations <span id="recHeaderSummary" class="badge badge-muted" style="margin-left:6px">0 ouverte</span></h2>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="exportRecCsvBtn" type="button" class="btn btn-sm">Exporter CSV</button>
+          </div>
+        </div>
+
+        <div id="recFormCard" class="session-action-card no-print" style="margin-bottom:16px">
+          <form id="reclamationForm">
+            <input type="hidden" name="id" value="">
+            <input type="hidden" name="numero_dossier" value="">
+            <input type="hidden" name="operation_id" value="">
+            <input type="hidden" id="recCategorie" name="categorie" value="retour_non_confirme">
+
+            <div id="recCatPills" class="motif-presets" style="margin-bottom:12px">
+              <button type="button" class="motif-chip active" data-rec-cat="retour_non_confirme">Retour non confirmé</button>
+              <button type="button" class="motif-chip" data-rec-cat="ecart_montant">Écart de montant</button>
+              <button type="button" class="motif-chip" data-rec-cat="erreur_numero_pdv">Erreur n° PDV</button>
+              <button type="button" class="motif-chip" data-rec-cat="doublon">Doublon</button>
+              <button type="button" class="motif-chip" data-rec-cat="transfert_tdp">Transfert TDP</button>
+              <button type="button" class="motif-chip" data-rec-cat="autre">Autre</button>
+            </div>
+
+            <div class="form-grid-3">
+              <div class="field">
+                <label for="recPdv">N° PDV (8 chiffres)</label>
+                <input id="recPdv" name="pdv_numero" type="text" inputmode="numeric" maxlength="11" list="pdvDatalist" placeholder="7x xx xx xx">
+              </div>
+              <div class="field">
+                <label for="recMontantDeclare">Montant en litige (F)</label>
+                <input id="recMontantDeclare" name="montant_declare" type="text" inputmode="numeric" placeholder="0" required>
+              </div>
+              <div class="field">
+                <label for="recDesc">Explication courte</label>
+                <input id="recDesc" name="description" type="text" placeholder="Ex. Retour absent du relevé opérateur" required>
+              </div>
+            </div>
+
+            <details id="recExtraDetails" class="extra-details" style="margin-top:10px">
+              <summary>Détails facultatifs (contact, montant opérateur, référence, statut)</summary>
+              <div class="extra-body">
+                <div class="form-grid-3">
+                  <div class="field">
+                    <label for="recContact">Contact / Responsable</label>
+                    <input id="recContact" name="contact_nom" type="text" placeholder="Ex. Mamadou, Bakary…">
+                  </div>
+                  <div class="field">
+                    <label for="recMontantOp">Montant opérateur (F)</label>
+                    <input id="recMontantOp" name="montant_operateur" type="text" inputmode="numeric" placeholder="0">
+                  </div>
+                  <div class="field">
+                    <label for="recRefOp">Référence opérateur</label>
+                    <input id="recRefOp" name="reference_op" type="text" placeholder="Ex. PP261126.1745.A61672">
+                  </div>
+                </div>
+                <div class="form-grid-2" style="margin-top:10px">
+                  <div class="field">
+                    <label for="recStatut">Statut</label>
+                    <select id="recStatut" name="statut">
+                      <option value="ouverte">Ouverte</option>
+                      <option value="en_cours">En cours</option>
+                      <option value="resolue">Résolue</option>
+                      <option value="rejetee">Rejetée</option>
+                    </select>
+                  </div>
+                  <div class="field">
+                    <label for="recResolutionNote">Note de résolution</label>
+                    <input id="recResolutionNote" name="resolution_note" type="text" placeholder="Décision / justificatif">
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div class="form-actions">
+              <button id="recSubmitBtn" type="submit" class="btn btn-primary">Enregistrer la réclamation</button>
+              <button id="recResetBtn" type="button" class="btn">Effacer</button>
+              <span id="recEcartLive" class="hint" style="margin:0;font-weight:700"></span>
+            </div>
+          </form>
+        </div>
+
+        <div class="val-toolbar no-print">
+          <div id="recFilterTabs" class="tabs-row" style="margin:0">
+            <button type="button" class="tab-btn active" data-rec-filter="active">Ouvertes</button>
+            <button type="button" class="tab-btn" data-rec-filter="resolue">Résolues</button>
+            <button type="button" class="tab-btn" data-rec-filter="all">Toutes</button>
+          </div>
+          <input id="recSearchInput" type="search" placeholder="Filtrer (PDV, motif, réf…)" style="max-width:240px">
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date / PDV</th>
+                <th>Réclamation</th>
+                <th class="num">Montant / Écart</th>
+                <th>Statut</th>
+                <th class="no-print" style="text-align:right">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="reclamationsTableBody">
+              <tr><td colspan="5" class="empty-cell">Aucune réclamation enregistrée.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 7 : BILAN ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="bilan">
+        <div class="section-header">
+          <div>
+            <h2>Bilan <span id="bilanSoldeBadge" class="badge badge-ok" style="margin-left:6px">Solde : 0 F</span></h2>
+            <p id="bilanSubtitle" class="hint" style="margin:3px 0 0">Solde espèces, solde UV et mouvements validés en Crédit et Débit.</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="exportBilanCsvBtn" type="button" class="btn btn-sm">Exporter CSV</button>
+            <button id="printBilanBtn" type="button" class="btn btn-sm">Imprimer</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid" style="margin-bottom:14px">
+          <article class="kpi-card">
+            <div class="kpi-label">Solde Espèces (Caisse)</div>
+            <div id="bilanKpiEsp" class="kpi-value">0 F</div>
+            <div id="bilanKpiEspMeta" class="kpi-meta">Ouv. 0 F · Crédit +0 F · Débit −0 F</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Solde UV (Stock)</div>
+            <div id="bilanKpiUv" class="kpi-value">0 F</div>
+            <div id="bilanKpiUvMeta" class="kpi-meta">Ouv. 0 F · Crédit +0 F · Débit −0 F</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Solde Total (Espèces + UV)</div>
+            <div id="bilanKpiTotal" class="kpi-value">0 F</div>
+            <div id="bilanKpiTotalMeta" class="kpi-meta">Crédit PDV accordé : 0 F</div>
+          </article>
+        </div>
+
+        <div id="bilanDebtAlertBar" class="debt-overview-bar hidden no-print">
+          <div>
+            <strong>Suivi impayés PDV :</strong>
+            <span id="bilanDebtAlertText">—</span>
+          </div>
+          <button id="bilanGoUnpaidBtn" type="button" class="btn btn-sm btn-danger">Voir les non retournés →</button>
+        </div>
+
+        <div class="bilan-toolbar no-print">
+          <div id="bilanScopeTabs" class="tabs-row" style="margin:0">
+            <button type="button" class="tab-btn active" data-bilan-scope="global">Espèces + UV</button>
+            <button type="button" class="tab-btn" data-bilan-scope="caisse">Espèces uniquement</button>
+            <button type="button" class="tab-btn" data-bilan-scope="uv">UV uniquement</button>
+          </div>
+
+          <div class="bilan-right-controls">
+            <div id="bilanModeTabs" class="tabs-row" style="margin:0">
+              <button type="button" class="tab-btn active" data-bilan-mode="synthese">Par rubrique</button>
+              <button type="button" class="tab-btn" data-bilan-mode="detail">Détail opérations</button>
+            </div>
+            <select id="bilanPeriodSelect" class="bilan-select" title="Période du bilan">
+              <option value="day">Journée courante</option>
+              <option value="period">Période…</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="bilanPeriodBar" class="bilan-period-bar hidden no-print">
+          <label>Du <input id="bilanFromInput" type="date"></label>
+          <label>au <input id="bilanToInput" type="date"></label>
+          <button id="bilanApplyPeriodBtn" type="button" class="btn btn-sm btn-primary">Actualiser</button>
+        </div>
+
+        <div class="table-wrap">
+          <table class="bilan-table">
+            <thead>
+              <tr>
+                <th>Libellé</th>
+                <th class="num">Crédit</th>
+                <th class="num">Débit</th>
+              </tr>
+            </thead>
+            <tbody id="bilanTableBody">
+              <tr><td colspan="3" class="empty-cell">Aucun mouvement validé.</td></tr>
+            </tbody>
+            <tfoot id="bilanTableFoot">
+              <tr class="bilan-total-row">
+                <th>Total</th>
+                <th id="bilanTotalCredit" class="num bilan-credit">0 F</th>
+                <th id="bilanTotalDebit" class="num bilan-debit">0 F</th>
+              </tr>
+              <tr id="bilanSoldeEspRow" class="bilan-subsolde-row">
+                <th>Solde Espèces (Caisse)</th>
+                <th id="bilanSoldeEspCredit" class="num bilan-credit">0 F</th>
+                <th id="bilanSoldeEspDebit" class="num bilan-debit">—</th>
+              </tr>
+              <tr id="bilanSoldeUvRow" class="bilan-subsolde-row">
+                <th>Solde UV (Stock)</th>
+                <th id="bilanSoldeUvCredit" class="num bilan-credit">0 F</th>
+                <th id="bilanSoldeUvDebit" class="num bilan-debit">—</th>
+              </tr>
+              <tr id="bilanSoldeRow" class="bilan-solde-row">
+                <th id="bilanSoldeLabel">Solde Total (Espèces + UV)</th>
+                <th id="bilanSoldeCredit" class="num bilan-credit">0 F</th>
+                <th id="bilanSoldeDebit" class="num bilan-debit">—</th>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+
+        <div class="dash-footer-meta">
+          <span id="bilanFooterMeta">0 opération(s) validée(s)</span>
+        </div>
+      </section>
+
+      <!-- ==================== ONGLET 8 : TABLEAU DE BORD ==================== -->
+      <section class="tab-panel hidden" data-tab-panel="dashboard">
+        <div class="section-header">
+          <div>
+            <h2>Tableau de bord de la journée</h2>
+            <p class="hint" style="margin:3px 0 0">Chaque achat et chaque retour d'UV, avec son règlement. La caisse et le stock d'UV se calculent tout seuls.</p>
+          </div>
+          <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
+            <button id="dashSyncBtn" type="button" class="btn btn-sm">Synchroniser</button>
+            <button id="dashSettingsBtn" type="button" class="btn btn-sm">Paramètres</button>
+            <button id="dashPrintBtn" type="button" class="btn btn-sm">Aperçu avant impression</button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <article class="kpi-card">
+            <div class="kpi-label">Caisse théorique (espèces)</div>
+            <div id="kpiCaisse" class="kpi-value">0 F</div>
+            <div id="kpiCaisseMeta" class="kpi-meta">Fond 0 F · +0 F · −0 F</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Stock d'UV théorique</div>
+            <div id="kpiUv" class="kpi-value">0 F</div>
+            <div id="kpiUvMeta" class="kpi-meta">Matin 0 F · +0 F · −0 F</div>
+          </article>
+          <article class="kpi-card">
+            <div class="kpi-label">Crédit accordé aux PDV ce jour</div>
+            <div id="kpiCredit" class="kpi-value">0 F</div>
+            <div id="kpiCreditMeta" class="kpi-meta">Achats d'UV à crédit sur la journée</div>
+          </article>
+        </div>
+
+        <div id="dashDebtAlertBar" class="debt-overview-bar hidden no-print" style="margin-bottom:14px">
+          <div>
+            <strong>Suivi impayés PDV :</strong>
+            <span id="dashDebtAlertText">—</span>
+          </div>
+          <button id="dashGoUnpaidBtn" type="button" class="btn btn-sm btn-danger">Voir les non retournés →</button>
+        </div>
+
+        <div class="dash-details-grid">
+          <div class="cloture-box">
+            <h3>Synthèse espèces</h3>
+            <div class="dash-row"><span>Fond de caisse (matin)</span><strong id="dashFondCaisse" class="num">0 F</strong></div>
+            <div class="dash-row"><span>Entrées espèces</span><strong id="dashEntreesEsp" class="num" style="color:var(--ok)">+0 F</strong></div>
+            <div class="dash-row"><span>Sorties espèces</span><strong id="dashSortiesEsp" class="num" style="color:var(--danger)">−0 F</strong></div>
+            <div class="dash-row"><span>Espèces comptées (fermeture)</span><strong id="dashEspFermeture" class="num">—</strong></div>
+            <div class="ecart-row"><span>Écart espèces</span><span id="dashEcartEsp" class="ecart-val">—</span></div>
+          </div>
+
+          <div class="cloture-box">
+            <h3>Synthèse UV</h3>
+            <div class="dash-row"><span>Stock UV (matin)</span><strong id="dashUvMatin" class="num">0 F</strong></div>
+            <div class="dash-row"><span>Entrées UV (retours / réceptions)</span><strong id="dashEntreesUv" class="num" style="color:var(--ok)">+0 F</strong></div>
+            <div class="dash-row"><span>Sorties UV (achats PDV / envois)</span><strong id="dashSortiesUv" class="num" style="color:var(--danger)">−0 F</strong></div>
+            <div class="dash-row"><span>Solde opérateur (fermeture)</span><strong id="dashUvFermeture" class="num">—</strong></div>
+            <div class="ecart-row"><span>Écart UV</span><span id="dashEcartUv" class="ecart-val">—</span></div>
+          </div>
+        </div>
+
+        <div class="dash-footer-meta">
+          <span id="dashOpsCount">0 opération(s) sur la journée</span>
+          <span id="dashSyncDetail">État synchronisation : —</span>
+        </div>
+      </section>
+
+    </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODALE PARAMÈTRES ==================== -->
+  <dialog id="settingsModal" class="modal">
+    <div class="modal-header">
+      <h2>Paramètres du registre</h2>
+      <button id="closeSettingsBtn" type="button" class="btn btn-sm">Fermer</button>
+    </div>
+    <div class="modal-body">
+      <div id="settingsAlert" class="settings-alert hidden" role="alert"></div>
+      <div class="tabs-row" style="margin-top:0">
+        <button type="button" class="tab-btn active" data-settings-tab="tdp">Têtes de pont</button>
+        <button type="button" class="tab-btn" data-settings-tab="pdvs">Annuaire PDV</button>
+        <button type="button" class="tab-btn" data-settings-tab="users" id="usersTabBtn">Utilisateurs</button>
+        <button type="button" class="tab-btn" data-settings-tab="audit" id="auditTabBtn">Traces / Audit</button>
+        <button type="button" class="tab-btn" data-settings-tab="account">Mon mot de passe</button>
+      </div>
+
+      <div data-settings-panel="tdp">
+        <p id="tdpAdminNotice" class="hint hidden">Seul un administrateur peut ajouter ou modifier des têtes de pont.</p>
+        <form id="tdpForm" style="margin-bottom:16px">
+          <input type="hidden" name="id">
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Code</label>
+              <input name="code" type="text" placeholder="Ex. TDP-01" required>
+            </div>
+            <div class="field">
+              <label>Nom</label>
+              <input name="nom" type="text" placeholder="Ex. Grand Marché Bamako" required>
+            </div>
+            <div class="field">
+              <label>Numéro SIM tête de pont (8 chiffres)</label>
+              <input name="numero" type="text" inputmode="numeric" maxlength="11" placeholder="Ex. 77 98 99 26">
+            </div>
+            <div class="field">
+              <label>Nom de l'onglet Excel (.xlsx)</label>
+              <input name="sheet_name" type="text" placeholder="Ex. 77989926 ou TDP-01">
+            </div>
+          </div>
+          <div class="form-actions">
+            <label class="checkbox-row"><input type="checkbox" name="actif" checked> Active</label>
+            <button type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+            <button id="tdpResetBtn" type="button" class="btn btn-sm">Nouveau</button>
+          </div>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Code</th><th>Nom</th><th>Onglet Excel</th><th style="text-align:right">Statut</th></tr></thead>
+            <tbody id="tdpList"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div data-settings-panel="pdvs" class="hidden">
+        <form id="pdvForm" style="margin-bottom:14px">
+          <div class="form-grid-3">
+            <div class="field">
+              <label>Numéro du PDV (8 chiffres)</label>
+              <input name="numero" type="text" inputmode="numeric" maxlength="11" placeholder="Ex. 77 12 34 56" required>
+            </div>
+            <div class="field">
+              <label>Responsable</label>
+              <input name="responsable" type="text" placeholder="Ex. Moussa Coulibaly">
+            </div>
+            <div class="field">
+              <label>Téléphone</label>
+              <input name="telephone" type="text" placeholder="Facultatif (ex. 76 12 34 56)">
+            </div>
+          </div>
+          <div class="field" style="margin-top:8px">
+            <label>Notes</label>
+            <input name="notes" type="text" placeholder="Ex. Hamdallaye ACI, Kalaban Coura…">
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Enregistrer le PDV</button>
+            <label class="btn btn-sm" style="cursor:pointer">
+              Importer Excel / CSV
+              <input id="pdvImportInput" type="file" accept=".xlsx,.csv,.tsv,.txt" style="display:none">
+            </label>
+            <span id="pdvImportResult" class="hint" style="margin:0"></span>
+          </div>
+        </form>
+
+        <div class="field" style="margin-bottom:8px">
+          <input id="pdvSearch" type="search" placeholder="Rechercher un PDV ou responsable…">
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>PDV</th><th>Responsable</th><th>Téléphone</th><th></th></tr></thead>
+            <tbody id="pdvList"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div data-settings-panel="users" class="hidden">
+        <form id="userForm" style="margin-bottom:14px">
+          <input type="hidden" name="id">
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Identifiant (sans espace)</label>
+              <input name="username" type="text" placeholder="ex. mamadou.diallo" required>
+            </div>
+            <div class="field">
+              <label>Nom complet</label>
+              <input name="nom" type="text" placeholder="Ex. Mamadou Diallo" required>
+            </div>
+            <div class="field">
+              <label>Rôle</label>
+              <select name="role">
+                <option value="agent_saisie">Agent de saisie (saisie uniquement)</option>
+                <option value="tete_de_pont">Tête de pont (validation &amp; caisse)</option>
+                <option value="consulter">Consultation (lecture &amp; export uniquement)</option>
+                <option value="admin">Administrateur (accès complet)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="userTdpSelect">Tête de pont affectée</label>
+              <select id="userTdpSelect" name="tete_de_pont_id">
+                <option value="">— Toutes (Admin / Consultation) —</option>
+              </select>
+            </div>
+            <div class="field">
+              <label>Mot de passe</label>
+              <input name="password" type="password" placeholder="6 caractères minimum">
+            </div>
+          </div>
+          <div class="form-actions">
+            <label class="checkbox-row"><input type="checkbox" name="actif" checked> Compte actif</label>
+            <button id="userSubmitBtn" type="submit" class="btn btn-primary btn-sm">Enregistrer</button>
+            <button id="userResetBtn" type="button" class="btn btn-sm">Nouveau</button>
+          </div>
+        </form>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Identifiant</th><th>Nom</th><th>Rôle / TDP</th><th style="text-align:right">Statut</th></tr></thead>
+            <tbody id="usersList"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div data-settings-panel="audit" class="hidden">
+        <p class="hint">Historique complet des connexions (réussies et échouées), saisies, validations, annulations, sessions, réclamations et modifications d’utilisateurs.</p>
+        <div class="inline-controls">
+          <div class="field" style="min-width:140px">
+            <label for="auditCategorySelect">Type</label>
+            <select id="auditCategorySelect">
+              <option value="all">Toutes les actions</option>
+              <option value="auth">Connexions / Sécurité</option>
+              <option value="operation">Opérations (saisie / validation)</option>
+              <option value="session">Sessions (ouv. / ferm.)</option>
+              <option value="reclamation">Réclamations</option>
+              <option value="user">Utilisateurs</option>
+              <option value="pdv">PDV</option>
+              <option value="tete_de_pont">Têtes de pont</option>
+            </select>
+          </div>
+          <div class="field" style="flex:1;min-width:160px">
+            <label for="auditSearchInput">Recherche</label>
+            <input id="auditSearchInput" type="search" placeholder="Utilisateur, PDV, montant, IP…">
+          </div>
+          <button id="auditRefreshBtn" type="button" class="btn btn-primary btn-sm">Actualiser</button>
+          <button id="auditExportCsvBtn" type="button" class="btn btn-sm">Exporter CSV</button>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Date / Heure</th>
+                <th>Utilisateur</th>
+                <th>Action</th>
+                <th>Détail</th>
+                <th>IP</th>
+              </tr>
+            </thead>
+            <tbody id="auditLogsList">
+              <tr><td colspan="5" class="empty-cell">Cliquez sur « Actualiser » pour charger les traces.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <div data-settings-panel="account" class="hidden">
+        <form id="passwordForm">
+          <div class="form-grid-2">
+            <div class="field">
+              <label>Mot de passe actuel</label>
+              <input name="current_password" type="password" required>
+            </div>
+            <div class="field">
+              <label>Nouveau mot de passe (min. 6 car.)</label>
+              <input name="new_password" type="password" minlength="6" required>
+            </div>
+          </div>
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-sm">Mettre à jour mon mot de passe</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODALE MOTIF D'ANNULATION ==================== -->
+  <dialog id="cancelOpModal" class="modal modal-compact">
+    <div class="modal-header">
+      <h2>Motif d'annulation</h2>
+      <button id="closeCancelModalBtn" type="button" class="btn btn-sm">Fermer</button>
+    </div>
+    <div class="modal-body">
+      <div id="cancelOpSummary" class="cancel-op-summary"></div>
+
+      <p class="hint" style="margin-bottom:8px">Choisissez un motif rapide ou saisissez votre propre raison :</p>
+      <div id="cancelMotifPresets" class="motif-presets">
+        <button type="button" class="motif-chip" data-motif="Erreur de numéro PDV">Erreur de numéro PDV</button>
+        <button type="button" class="motif-chip" data-motif="Erreur de montant">Erreur de montant</button>
+        <button type="button" class="motif-chip" data-motif="Doublon de saisie">Doublon de saisie</button>
+        <button type="button" class="motif-chip" data-motif="Solde UV insuffisant">Solde UV insuffisant</button>
+        <button type="button" class="motif-chip" data-motif="Espèces non reçues">Espèces non reçues</button>
+        <button type="button" class="motif-chip" data-motif="Client a annulé">Client a annulé</button>
+        <button type="button" class="motif-chip" data-motif="Transfert non confirmé opérateur">Transfert non confirmé opérateur</button>
+        <button type="button" class="motif-chip" data-motif="Mauvais type d'opération">Mauvais type d'opération</button>
+      </div>
+
+      <form id="cancelOpForm" style="margin-top:12px">
+        <input type="hidden" name="op_id" value="">
+        <div class="field">
+          <label for="cancelMotifInput">Motif d'annulation (obligatoire)</label>
+          <input id="cancelMotifInput" name="motif" type="text" placeholder="Ex. Erreur de numéro PDV, doublon…" required autocomplete="off">
+        </div>
+        <div id="cancelModalError" class="settings-alert error hidden" style="margin-top:10px;margin-bottom:0"></div>
+        <div class="cancel-modal-actions">
+          <button type="submit" class="btn-val-cancel-solid">Confirmer l'annulation</button>
+          <button id="cancelModalBackBtn" type="button" class="btn-clear-main" style="height:46px">Retour</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODALE NOUVELLE SESSION ==================== -->
+  <dialog id="openSessionModal" class="modal modal-sm">
+    <div class="modal-header">
+      <h2>Nouvelle session de caisse</h2>
+      <button id="closeOpenSessionModalBtn" type="button" class="btn btn-sm">Fermer</button>
+    </div>
+    <div class="modal-body">
+      <div id="openSessionModalErr" class="settings-alert error hidden" role="alert"></div>
+      <form id="openSessionForm">
+        <div class="field">
+          <label for="openSessionLibelle">Libellé de la session</label>
+          <input id="openSessionLibelle" name="libelle" type="text" placeholder="Ex. Session #1 — Matin" required>
+        </div>
+        <div class="form-grid-2" style="margin-top:12px">
+          <div class="field">
+            <label for="openSessionEsp">Solde ouverture espèces (F)</label>
+            <input id="openSessionEsp" name="solde_ouv_especes" type="text" inputmode="numeric" placeholder="0" required>
+          </div>
+          <div class="field">
+            <label for="openSessionUv">Solde ouverture UV (F)</label>
+            <input id="openSessionUv" name="solde_ouv_uv" type="text" inputmode="numeric" placeholder="0" required>
+          </div>
+        </div>
+        <p id="openSessionPrefillNote" class="hint" style="margin:10px 0 0"></p>
+        <div class="form-actions" style="margin-top:16px">
+          <button type="submit" class="btn btn-primary">Ouvrir la session</button>
+          <button id="cancelOpenSessionModalBtn" type="button" class="btn">Annuler</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODALE FERMETURE DE SESSION ==================== -->
+  <dialog id="closeSessionModal" class="modal modal-sm">
+    <div class="modal-header">
+      <h2>Fermer la session</h2>
+      <button id="closeCloseSessionModalBtn" type="button" class="btn btn-sm">Fermer</button>
+    </div>
+    <div class="modal-body">
+      <div class="cancel-op-summary" style="margin-bottom:12px">
+        <strong id="closeModalSessionTitle">Session #1</strong>
+        <div class="session-live-kpis" style="margin-top:6px">
+          <span>Théo. espèces : <strong id="closeModalTheoEsp">0 F</strong></span>
+          <span>Théo. UV : <strong id="closeModalTheoUv">0 F</strong></span>
+          <span>Opérations : <strong id="closeModalOpsCount">0</strong></span>
+        </div>
+      </div>
+      <div id="closeSessionModalErr" class="settings-alert error hidden" role="alert"></div>
+      <form id="closeSessionForm">
+        <div class="form-grid-2">
+          <div class="field">
+            <label for="closeSessionEsp">Solde fermeture espèces (F)</label>
+            <input id="closeSessionEsp" name="solde_ferm_especes" type="text" inputmode="numeric" placeholder="Espèces comptées" required>
+            <div id="closeSessionEcartEsp" class="field-helper muted"></div>
+          </div>
+          <div class="field">
+            <label for="closeSessionUv">Solde fermeture UV (F)</label>
+            <input id="closeSessionUv" name="solde_ferm_uv" type="text" inputmode="numeric" placeholder="Solde UV opérateur" required>
+            <div id="closeSessionEcartUv" class="field-helper muted"></div>
+          </div>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label for="closeSessionNote">Observation de fermeture</label>
+          <input id="closeSessionNote" name="note" type="text" placeholder="Facultatif (ex. RAS, écart expliqué…)">
+        </div>
+        <div class="form-actions" style="margin-top:16px">
+          <button type="submit" class="btn btn-danger">Confirmer la fermeture</button>
+          <button id="cancelCloseSessionModalBtn" type="button" class="btn">Annuler</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- ==================== MODALE RELEVÉ INDIVIDUEL PDV ==================== -->
+  <dialog id="pdvStatementModal" class="modal">
+    <div class="modal-header">
+      <h2 id="pdvStmtTitle">Relevé PDV</h2>
+      <div style="display:flex;gap:8px">
+        <button id="printPdvStmtBtn" type="button" class="btn btn-sm btn-primary">Imprimer le relevé</button>
+        <button id="closePdvStmtBtn" type="button" class="btn btn-sm">Fermer</button>
+      </div>
+    </div>
+    <div class="modal-body">
+      <div id="pdvStmtSummary" class="pdv-stmt-summary"></div>
+      <div class="table-wrap" style="margin-top:12px">
+        <table>
+          <thead>
+            <tr>
+              <th>Date / Heure</th>
+              <th>Tête de pont</th>
+              <th>Opération</th>
+              <th>Règlement</th>
+              <th class="num">Montant</th>
+              <th>Réf. / Note</th>
+            </tr>
+          </thead>
+          <tbody id="pdvStmtBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Fiche d'impression dédiée à une session -->
+  <section id="sessionPrintSheet" class="session-print-sheet"></section>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js?v=27"></script></script>
+</body>
+</html>
