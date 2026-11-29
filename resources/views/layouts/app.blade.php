@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#000000">
     <meta name="csrf-token" content="{{ csrf_token() }}">
+    <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=30">
@@ -118,5 +119,6 @@
 })();
 </script>
 @stack('scripts')
+<script src="{{ asset('js/jeton.js') }}?v=1"></script>
 </body>
 </html>

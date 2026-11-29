@@ -20,6 +20,10 @@ use App\Http\Controllers\ValidationController;
 use App\Support\Caisse;
 use Illuminate\Support\Facades\Route;
 
+// Renouvelle le jeton de sécurité des formulaires d'une page restée ouverte longtemps (évite l'erreur 419).
+Route::get('/jeton', fn () => response()->json(['token' => csrf_token()])
+    ->header('Cache-Control', 'no-store'))->name('csrf.refresh');
+
 Route::middleware('guest')->group(function () {
     Route::get('/connexion', [AuthController::class, 'show'])->name('login');
     Route::post('/connexion', [AuthController::class, 'login'])->middleware('throttle:10,1')->name('login.post');
