@@ -5,6 +5,8 @@
     <uses-feature android:name="android.hardware.telephony" android:required="true" />
 
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <!-- Bouton « Envoyer les SMS des dernières heures » : relecture de la boîte de réception (demandée à l'usage) -->
+    <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Nécessaire pour que la tâche de renvoi survive au redémarrage du téléphone -->

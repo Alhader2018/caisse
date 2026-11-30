@@ -25,10 +25,12 @@ object FileAttente {
         val recuLe: String,
         val ajouteLe: Long,
         val tentatives: Int,
+        /** SMS relu dans la boîte de réception (bouton « Envoyer les SMS des dernières heures »). */
+        val rattrapage: Boolean = false,
     ) {
         fun json(): JSONObject = JSONObject()
             .put("id", id).put("expediteur", expediteur).put("message", message).put("recu_le", recuLe)
-            .put("ajoute_le", ajouteLe).put("tentatives", tentatives)
+            .put("ajoute_le", ajouteLe).put("tentatives", tentatives).put("rattrapage", rattrapage)
     }
 
     private fun prefs(context: Context) =
@@ -49,6 +51,7 @@ object FileAttente {
                     recuLe = o.optString("recu_le"),
                     ajouteLe = o.optLong("ajoute_le", maintenant),
                     tentatives = o.optInt("tentatives", 0),
+                    rattrapage = o.optBoolean("rattrapage", false),
                 )
             )
         }
@@ -69,6 +72,20 @@ object FileAttente {
             while (liste.size > MAX) liste.removeAt(0)
             ecrire(context, liste)
         }
+    }
+
+    /**
+     * Ajoute des SMS relus dans la boîte de réception, avec un identifiant stable (« inbox-<n° du SMS> ») :
+     * un SMS déjà en file n'est pas ajouté deux fois. Retourne le nombre de SMS réellement ajoutés.
+     */
+    fun ajouterRattrapage(context: Context, smsList: List<Sms>): Int = synchronized(verrou) {
+        val liste = lire(context)
+        val presents = liste.map { it.id }.toHashSet()
+        val nouveaux = smsList.filter { presents.add(it.id) }
+        liste.addAll(nouveaux)
+        while (liste.size > MAX) liste.removeAt(0)
+        ecrire(context, liste)
+        nouveaux.size
     }
 
     fun tous(context: Context): List<Sms> = synchronized(verrou) { lire(context) }

@@ -103,6 +103,7 @@ object Envoi {
             .put("message", sms.message)
             .put("recu_le", sms.recuLe)
             .put("appareil", reglages.appareil)
+        if (sms.rattrapage) corps.put("rattrapage", true) // la caisse écarte ce qu'elle a déjà reçu
         val code = poster(reglages, reglages.url, corps)?.first ?: return Resultat.PROBLEME_GENERAL
         return when (code) {
             200, 201 -> {

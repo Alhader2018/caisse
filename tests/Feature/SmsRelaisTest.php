@@ -333,6 +333,27 @@ class SmsRelaisTest extends TestCase
         $this->actingAs($agent)->get('/sms-recus')->assertSee('data-id="' . $id3 . '"', false)->assertSee('data-sur-page-sms="1"', false);
     }
 
+    public function test_rattrapage_des_dernieres_heures_sans_doublon(): void
+    {
+        // SMS relayé normalement à sa réception (identifiant aléatoire du téléphone)
+        $this->envoyer($this->sms(['id' => 'uuid-recu']), $this->jeton1)->assertStatus(201);
+
+        // Le même SMS relu dans la boîte de réception (heure du téléphone décalée de quelques secondes) : déjà reçu
+        $this->envoyer($this->sms(['id' => 'inbox-41', 'rattrapage' => true, 'recu_le' => '2026-11-30T09:55:40Z']), $this->jeton1)
+            ->assertStatus(200)->assertJson(['doublon' => true]);
+        // Un SMS manqué (jamais relayé) est enregistré
+        $this->envoyer($this->sms(['id' => 'inbox-42', 'rattrapage' => true, 'message' => 'Depot manque', 'recu_le' => '2026-11-30T07:10:00Z']), $this->jeton1)
+            ->assertStatus(201);
+        // Rattrapage relancé une seconde fois : rien de nouveau
+        $this->envoyer($this->sms(['id' => 'inbox-42', 'rattrapage' => true, 'message' => 'Depot manque', 'recu_le' => '2026-11-30T07:10:00Z']), $this->jeton1)
+            ->assertStatus(200);
+        // Le même texte reçu par une autre tête de pont n'est pas un doublon
+        $this->envoyer($this->sms(['id' => 'inbox-7', 'rattrapage' => true]), $this->jeton2)->assertStatus(201);
+
+        $this->assertSame(2, SmsRecu::where('tete_de_pont_id', $this->t1->id)->count());
+        $this->assertSame(1, SmsRecu::where('tete_de_pont_id', $this->t2->id)->count());
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);

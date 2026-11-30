@@ -39,6 +39,7 @@ class SmsRelaisController extends Controller
             'recu_le' => ['required', 'date'],
             'appareil' => ['nullable', 'string', 'max:100'],
             'id' => ['nullable', 'string', 'max:64'],
+            'rattrapage' => ['nullable', 'boolean'],
         ]);
         if ($validator->fails()) {
             return response()->json(['ok' => false, 'errors' => $validator->errors()], 422);
@@ -50,6 +51,21 @@ class SmsRelaisController extends Controller
         $expediteur = trim($data['expediteur']);
         $message = $data['message'];
         $tdpId = $telephone?->tete_de_pont_id;
+
+        // Rattrapage (« Envoyer les SMS des dernières heures », relus dans la boîte de réception du téléphone) :
+        // le SMS a peut-être déjà été relayé à sa réception, avec un autre identifiant et une heure qui peut
+        // différer de quelques secondes. Même texte, même tête de pont, à 2 minutes près = déjà reçu.
+        if (!empty($data['rattrapage'])) {
+            $t = Carbon::parse($recuLe);
+            $existant = SmsRecu::query()
+                ->where('tete_de_pont_id', $tdpId)
+                ->where('message', $message)
+                ->whereBetween('recu_le', [$t->copy()->subMinutes(2)->format('Y-m-d H:i:s'), $t->copy()->addMinutes(2)->format('Y-m-d H:i:s')])
+                ->first();
+            if ($existant) {
+                return response()->json(['ok' => true, 'id' => $existant->id, 'doublon' => true], 200);
+            }
+        }
 
         // firstOrCreate passe par createOrFirst : deux envois simultanés du même SMS ne provoquent pas d'erreur
         $sms = SmsRecu::firstOrCreate(

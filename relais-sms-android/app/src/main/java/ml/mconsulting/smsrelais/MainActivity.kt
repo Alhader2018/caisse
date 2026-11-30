@@ -76,6 +76,7 @@ class MainActivity : Activity() {
             }
         }
         bouton(colonne, "Renvoyer la file d'attente maintenant") { envoyerMaintenant() }
+        bouton(colonne, "Envoyer les SMS des dernières heures") { rattraper() }
         bouton(colonne, "Ne pas mettre l'application en veille (batterie)") {
             try {
                 startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
@@ -140,6 +141,48 @@ class MainActivity : Activity() {
         }
     }
 
+    /** « Envoyer les SMS des dernières heures » : relit la boîte de réception (permission « Lire les SMS »). */
+    private fun rattraper() {
+        if (!reglages.estConfigure) {
+            Toast.makeText(this, "Importez d'abord le fichier de configuration.", Toast.LENGTH_LONG).show()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.READ_SMS), PERMISSION_LECTURE)
+            return
+        }
+        choisirDuree()
+    }
+
+    private fun choisirDuree() {
+        val heures = intArrayOf(1, 3, 6, 12, 24)
+        val libelles = heures.map { if (it == 1) "La dernière heure" else "Les $it dernières heures" }.toTypedArray()
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Envoyer à la caisse les SMS reçus pendant…")
+            .setItems(libelles) { _, i -> lancerRattrapage(heures[i]) }
+            .setNegativeButton("Annuler", null)
+            .show()
+    }
+
+    private fun lancerRattrapage(heures: Int) {
+        etat.text = "Lecture des SMS des $heures dernière(s) heure(s)…"
+        Thread {
+            val message = try {
+                val b = Rattrapage.mettreEnFile(applicationContext, heures)
+                if (b.trouves == 0) "Aucun SMS reçu sur cette période."
+                else "${b.trouves} SMS trouvé(s) : ${b.ajoutes} envoyé(s) à la caisse" +
+                    (if (b.ignores > 0) ", ${b.ignores} ignoré(s) (expéditeur non autorisé)" else "") +
+                    ". Ceux déjà reçus par la caisse ne seront pas dupliqués."
+            } catch (e: Exception) {
+                "Lecture des SMS impossible (" + e.javaClass.simpleName + ")."
+            }
+            principal.post {
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+                envoyerMaintenant()
+            }
+        }.start()
+    }
+
     private fun remplirChamps() {
         champUrl.setText(reglages.url)
         champJeton.setText(reglages.jeton)
@@ -149,6 +192,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val CHOIX_FICHIER = 2
+        private const val PERMISSION_LECTURE = 3
     }
 
     private fun enregistrer(): Boolean {
@@ -221,6 +265,10 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         afficherEtat()
+        if (requestCode == PERMISSION_LECTURE) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) choisirDuree()
+            else Toast.makeText(this, "Sans la permission « Lire les SMS », impossible de relire les SMS déjà reçus.", Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun champ(parent: LinearLayout, libelle: String, type: Int): EditText {
