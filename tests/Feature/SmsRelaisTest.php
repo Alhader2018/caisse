@@ -354,6 +354,43 @@ class SmsRelaisTest extends TestCase
         $this->assertSame(1, SmsRecu::where('tete_de_pont_id', $this->t2->id)->count());
     }
 
+    public function test_expediteurs_ignores_signales_puis_autorises_en_un_clic(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+
+        // Le téléphone signale les expéditeurs écartés ; un numéro de particulier n'est jamais conservé
+        $this->postJson('/api/sms-relais/ping', ['expediteurs_ignores' => [
+            ['expediteur' => 'Orange Money', 'nombre' => 5, 'dernier' => '2026-11-30T09:40:00Z'],
+            ['expediteur' => '1515', 'nombre' => 2, 'dernier' => '2026-11-30T09:00:00Z'],
+            ['expediteur' => '+22376543210', 'nombre' => 9, 'dernier' => '2026-11-30T09:50:00Z'],
+            ['expediteur' => 'OrangeMoney', 'nombre' => 1, 'dernier' => '2026-11-30T08:00:00Z'], // déjà autorisé (même nom)
+            'n importe quoi',
+        ]], ['Authorization' => 'Bearer ' . $this->jeton1])->assertOk();
+        $this->tel1->refresh();
+        $this->assertSame(['Orange Money', '1515', 'OrangeMoney'], array_column($this->tel1->expediteurs_ignores, 'expediteur'));
+        // « OrangeMoney » est déjà autorisé ⇒ seul « 1515 » reste en attente (« Orange Money » = même nom que « OrangeMoney »)
+        $this->assertSame(['1515'], array_column($this->tel1->ignoresEnAttente(), 'expediteur'));
+
+        $this->actingAs($agent)->get('/sms-recus')->assertSee('« 1515 »', false)->assertSee('Prévenez la tête de pont');
+        $this->actingAs($tdp)->get('/sms-recus')->assertSee('Autoriser cet expéditeur');
+        $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('Des SMS sont ignorés par le filtre')->assertSee('« 1515 »', false);
+
+        // Autoriser : ajouté à la liste, transmis au téléphone au signal de vie suivant
+        $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel1), ['expediteur' => '1515'])->assertRedirect(route('admin.relais'));
+        $this->ping($this->jeton1)->assertJson(['expediteurs' => ['OrangeMoney', '70000000', '1515']]);
+        $this->assertSame([], $this->tel1->fresh()->ignoresEnAttente());
+        $this->actingAs($tdp)->get(route('admin.relais'))->assertDontSee('Des SMS sont ignorés par le filtre');
+
+        // Téléphone sans filtre (tous autorisés) : « Autoriser » ne restreint pas la liste
+        $this->tel1->update(['expediteurs' => null]);
+        $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel1), ['expediteur' => 'Wave']);
+        $this->assertNull($this->tel1->fresh()->expediteurs);
+
+        // Une tête de pont ne peut pas autoriser sur le téléphone d'une autre
+        $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel2), ['expediteur' => 'X'])->assertNotFound();
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);

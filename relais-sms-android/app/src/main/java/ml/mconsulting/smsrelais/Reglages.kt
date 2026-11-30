@@ -67,6 +67,55 @@ class Reglages(context: Context) {
             .putInt("captes_total", prefs.getInt("captes_total", 0) + 1)
             .putInt("captes_ignores", prefs.getInt("captes_ignores", 0) + if (transmis) 0 else 1)
             .apply()
+        if (!transmis) noterIgnore(expediteur, heure)
+    }
+
+    /**
+     * Expéditeurs écartés par le filtre : { expediteur: [nombre, dernière heure] }, 30 au plus.
+     * Affichés à l'écran ; seuls les noms et codes courts sont signalés à la caisse (voir [ignoresASignaler]).
+     */
+    private fun lireIgnores(): org.json.JSONObject =
+        try { org.json.JSONObject(prefs.getString("ignores", "{}") ?: "{}") } catch (e: Exception) { org.json.JSONObject() }
+
+    private fun noterIgnore(expediteur: String, heure: Long) {
+        val ignores = lireIgnores()
+        val cle = expediteur.trim().take(50)
+        val ancien = ignores.optJSONArray(cle)
+        ignores.put(cle, org.json.JSONArray().put((ancien?.optInt(0) ?: 0) + 1).put(heure))
+        if (ignores.length() > 30) {
+            // On oublie l'expéditeur ignoré le plus anciennement
+            val plusAncien = ignores.keys().asSequence().minByOrNull { ignores.optJSONArray(it)?.optLong(1) ?: 0L }
+            if (plusAncien != null) ignores.remove(plusAncien)
+        }
+        prefs.edit().putString("ignores", ignores.toString()).apply()
+    }
+
+    data class Ignore(val expediteur: String, val nombre: Int, val dernier: Long)
+
+    fun ignores(): List<Ignore> {
+        val o = lireIgnores()
+        return o.keys().asSequence().map { k ->
+            val v = o.optJSONArray(k)
+            Ignore(k, v?.optInt(0) ?: 0, v?.optLong(1) ?: 0L)
+        }.sortedByDescending { it.dernier }.toList()
+    }
+
+    /** Expéditeur nommé (« OrangeMoney ») ou code court (« 1515 ») : pas le numéro d'une personne. */
+    fun estExpediteurDeService(expediteur: String): Boolean {
+        val chiffres = expediteur.filter { it.isDigit() }
+        return expediteur.any { it.isLetter() } || chiffres.length in 1..6
+    }
+
+    /** Ignorés transmis à la caisse : seulement les expéditeurs de service (vie privée de la tête de pont). */
+    fun ignoresASignaler(): List<Ignore> = ignores().filter { estExpediteurDeService(it.expediteur) }
+
+    /** Après autorisation dans la caisse : on retire de la liste des ignorés ce qui est désormais autorisé. */
+    fun nettoyerIgnores() {
+        val o = lireIgnores()
+        val aRetirer = o.keys().asSequence().filter { expediteurAutorise(it) }.toList()
+        if (aRetirer.isEmpty()) return
+        aRetirer.forEach { o.remove(it) }
+        prefs.edit().putString("ignores", o.toString()).apply()
     }
 
     val dernierCapteExpediteur: String get() = prefs.getString("capte_expediteur", "") ?: ""

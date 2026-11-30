@@ -19,7 +19,36 @@ class RelaisTelephone extends Model
 
     protected function casts(): array
     {
-        return ['dernier_contact_le' => 'datetime'];
+        return ['dernier_contact_le' => 'datetime', 'expediteurs_ignores' => 'array'];
+    }
+
+    /** Même règle que l'application : noms comparés sans casse ni espaces, numéro reçu = numéro autorisé avec indicatif. */
+    public function expediteurAutorise(string $expediteur): bool
+    {
+        $liste = $this->listeExpediteurs();
+        if ($liste === []) {
+            return true;
+        }
+        $cle = fn (string $s) => preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($s));
+        $chiffresRecus = preg_replace('/\D/', '', $expediteur);
+        foreach ($liste as $autorise) {
+            if ($cle($autorise) !== '' && $cle($autorise) === $cle($expediteur)) {
+                return true;
+            }
+            $chiffres = preg_replace('/\D/', '', $autorise);
+            if (preg_match('/^[\d+ ]+$/', $autorise) && strlen($chiffres) >= 4 && str_ends_with($chiffresRecus, $chiffres)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Expéditeurs ignorés par le téléphone et toujours pas autorisés, du plus récent au plus ancien. */
+    public function ignoresEnAttente(): array
+    {
+        $liste = array_filter((array) $this->expediteurs_ignores, fn ($i) => !$this->expediteurAutorise((string) ($i['expediteur'] ?? '')));
+        usort($liste, fn ($a, $b) => strcmp((string) ($b['dernier'] ?? ''), (string) ($a['dernier'] ?? '')));
+        return array_values($liste);
     }
 
     public function teteDePont(): BelongsTo

@@ -130,14 +130,31 @@ object Envoi {
     fun signalDeVie(context: Context) {
         val reglages = Reglages(context)
         if (!reglages.estConfigure) return
-        val (code, corps) = poster(reglages, reglages.url + "/ping", JSONObject().put("appareil", reglages.appareil)) ?: return
+        // Expéditeurs de service écartés par le filtre : la caisse propose de les autoriser en un clic
+        val ignores = org.json.JSONArray()
+        reglages.ignoresASignaler().forEach {
+            ignores.put(JSONObject().put("expediteur", it.expediteur).put("nombre", it.nombre).put("dernier", iso8601(it.dernier)))
+        }
+        val (code, corps) = poster(
+            reglages, reglages.url + "/ping",
+            JSONObject().put("appareil", reglages.appareil).put("expediteurs_ignores", ignores),
+        ) ?: return
         if (code == 200) {
             reglages.dernierContact = System.currentTimeMillis()
             if (reglages.derniereErreur.startsWith("Jeton refusé")) reglages.derniereErreur = ""
             try {
                 val reponse = JSONObject(corps)
                 reponse.optJSONArray("expediteurs")?.let { liste ->
-                    reglages.expediteursTexte = (0 until liste.length()).map { liste.optString(it) }.filter { it.isNotBlank() }.joinToString("\n")
+                    val avant = reglages.expediteursTexte.lines().map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+                    val apres = (0 until liste.length()).map { liste.optString(it).trim() }.filter { it.isNotEmpty() }
+                    reglages.expediteursTexte = apres.joinToString("\n")
+                    reglages.nettoyerIgnores()
+                    // Expéditeur nouvellement autorisé dans la caisse : ses SMS des dernières 24 h sont rattrapés
+                    // (la caisse écarte ceux qu'elle a déjà). Possible seulement avec la permission « Lire les SMS ».
+                    val ajout = apres.any { it !in avant } || (avant.isNotEmpty() && apres.isEmpty())
+                    if (ajout && context.checkSelfPermission(android.Manifest.permission.READ_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                        try { Rattrapage.mettreEnFile(context, 24) } catch (e: Exception) { Log.w(TAG, "Rattrapage impossible", e) }
+                    }
                 }
                 reponse.optString("appareil").takeIf { it.isNotBlank() }?.let { reglages.appareil = it }
                 reponse.optString("tete_de_pont").takeIf { it.isNotBlank() }?.let { reglages.teteDePont = it }

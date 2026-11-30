@@ -250,6 +250,11 @@ class MainActivity : Activity() {
             lignes += "SMS captés : " + reglages.smsCaptes + " dont " + reglages.smsIgnores + " ignoré(s) par le filtre"
         }
         lignes += "Expéditeurs autorisés : " + reglages.expediteursTexte.lines().filter { it.isNotBlank() }.joinToString(", ").ifEmpty { "tous" }
+        val ignores = reglages.ignores()
+        if (ignores.isNotEmpty()) {
+            lignes += "⚠ Expéditeurs ignorés : " + ignores.take(6).joinToString(", ") { it.expediteur + " (" + it.nombre + ")" } +
+                " — à autoriser dans la caisse (Paramètres › Relais SMS) si ce sont des SMS Mobile Money"
+        }
         if (reglages.derniereErreur.isNotEmpty()) lignes += "⚠ " + reglages.derniereErreur
         if (enVeille) lignes += "⚠ Optimisation de batterie active : le relais peut être retardé."
         etat.text = lignes.joinToString("\n")

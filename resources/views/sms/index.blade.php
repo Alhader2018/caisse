@@ -61,6 +61,17 @@
                 : vérifiez qu'il est allumé, connecté à Internet et que l'application « Relais SMS » fonctionne. Des SMS peuvent manquer.
             </p>
         @endif
+        @php $ignores = $telephones->flatMap(fn ($t) => $t->ignoresEnAttente())->pluck('expediteur')->unique()->values(); @endphp
+        @if ($ignores->isNotEmpty())
+            <p class="hint no-print" style="color:var(--danger);margin:-6px 0 12px">
+                Des SMS de <strong>{{ $ignores->take(5)->map(fn ($e) => '« ' . $e . ' »')->implode(', ') }}</strong> sont ignorés par le filtre du téléphone.
+                @if (auth()->user()->canManage())
+                    <a href="{{ route('admin.relais') }}">Autoriser cet expéditeur</a> s'il s'agit de l'opérateur Mobile Money.
+                @else
+                    Prévenez la tête de pont s'il s'agit de l'opérateur Mobile Money.
+                @endif
+            </p>
+        @endif
 
         <div class="sms-list">
             @forelse ($smsList as $sms)

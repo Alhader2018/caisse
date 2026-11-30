@@ -93,6 +93,9 @@ class SmsRelaisController extends Controller
         if ($telephone === null) {
             return response()->json(['ok' => true]);
         }
+        if ($request->has('expediteurs_ignores')) {
+            $telephone->forceFill(['expediteurs_ignores' => self::ignores($request->input('expediteurs_ignores'))])->saveQuietly();
+        }
         return response()->json([
             'ok' => true,
             'appareil' => $telephone->nom,
@@ -121,6 +124,30 @@ class SmsRelaisController extends Controller
             return null;
         }
         return false;
+    }
+
+    /**
+     * Expéditeurs ignorés signalés par le téléphone, assainis : 30 au plus, noms et codes courts seulement
+     * (un numéro de téléphone de particulier n'est jamais conservé, même si le téléphone l'envoyait).
+     */
+    private static function ignores(mixed $brut): array
+    {
+        $resultat = [];
+        foreach (array_slice(is_array($brut) ? $brut : [], 0, 30) as $i) {
+            $exp = is_array($i) ? trim((string) self::nettoyer((string) ($i['expediteur'] ?? ''))) : '';
+            $chiffres = preg_replace('/\D/', '', $exp);
+            $deService = preg_match('/\p{L}/u', $exp) || (strlen($chiffres) >= 1 && strlen($chiffres) <= 6);
+            if ($exp === '' || mb_strlen($exp) > 50 || !$deService) {
+                continue;
+            }
+            try {
+                $dernier = Carbon::parse((string) ($i['dernier'] ?? ''))->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s');
+            } catch (\Throwable) {
+                $dernier = null;
+            }
+            $resultat[] = ['expediteur' => $exp, 'nombre' => max(0, min(1000000, (int) ($i['nombre'] ?? 0))), 'dernier' => $dernier];
+        }
+        return $resultat;
     }
 
     private function refus(): JsonResponse

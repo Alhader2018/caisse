@@ -30,15 +30,19 @@ class SmsReceiver : BroadcastReceiver() {
         }
 
         var ajoutes = 0
+        var serviceIgnore = false
         for ((expediteur, texte) in textes) {
             val heure = heures[expediteur]?.takeIf { it > 0 } ?: System.currentTimeMillis()
             val autorise = expediteur.isNotEmpty() && reglages.expediteurAutorise(expediteur)
             reglages.noterSmsCapte(expediteur.ifEmpty { "(inconnu)" }, heure, autorise)
-            if (!autorise) continue
+            if (!autorise) {
+                if (reglages.estExpediteurDeService(expediteur)) serviceIgnore = true
+                continue
+            }
             FileAttente.ajouter(appli, expediteur, texte.toString(), Envoi.iso8601(heure))
             ajoutes++
         }
-        if (ajoutes == 0) return
+        if (ajoutes == 0 && !serviceIgnore) return
 
         // Envoi immédiat hors du fil principal ; ce qui n'est pas parti est confié au JobScheduler.
         // Si un envoi est déjà en cours, on ne l'attend pas (il prendra aussi ce SMS) : le récepteur
@@ -47,8 +51,13 @@ class SmsReceiver : BroadcastReceiver() {
         Thread {
             try {
                 Envoi.planifierSignal(appli)
-                Envoi.viderFile(appli, System.currentTimeMillis() + 20_000L, attendre = false)
-                if (FileAttente.taille(appli) > 0) Envoi.planifierRenvoi(appli)
+                // Expéditeur de service écarté par le filtre : signalé tout de suite à la caisse
+                // (Paramètres › Relais SMS propose de l'autoriser), sans attendre le passage des 15 min
+                if (serviceIgnore) Envoi.signalDeVie(appli)
+                if (ajoutes > 0 || FileAttente.taille(appli) > 0) {
+                    Envoi.viderFile(appli, System.currentTimeMillis() + 20_000L, attendre = false)
+                    if (FileAttente.taille(appli) > 0) Envoi.planifierRenvoi(appli)
+                }
             } catch (e: Exception) {
                 Envoi.planifierRenvoi(appli)
             } finally {

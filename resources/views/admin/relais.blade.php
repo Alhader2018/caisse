@@ -42,6 +42,16 @@
         </div>
     @endif
 
+    @php $nbIgnores = $telephones->sum(fn ($t) => count($t->ignoresEnAttente())); @endphp
+    @if ($nbIgnores > 0)
+        <div class="flash flash-error no-print" role="alert" style="display:block">
+            <strong>Des SMS sont ignorés par le filtre des téléphones</strong>
+            {{ $nbIgnores }} expéditeur{{ $nbIgnores > 1 ? 's' : '' }} non autorisé{{ $nbIgnores > 1 ? 's' : '' }} (voir le tableau ci-dessous).
+            S'il s'agit de l'opérateur Mobile Money, cliquez sur <strong>Autoriser</strong> : le téléphone l'appliquera dans les 15 minutes
+            et renverra les SMS de cet expéditeur des dernières 24 heures (si la permission « Lire les SMS » est accordée dans l'application).
+        </div>
+    @endif
+
     <div class="session-action-card" style="margin-bottom:16px">
         <h3 style="margin:0 0 8px">Comment installer un téléphone relais ({{ $tdp->nom }})</h3>
         <ol class="relais-etapes">
@@ -91,7 +101,18 @@
             @forelse ($telephones as $t)
                 <tr>
                     <td><strong>{{ $t->nom }}</strong><span class="cell-sub">Ajouté le {{ $t->created_at?->format('d/m/Y') }}</span></td>
-                    <td>{{ $t->listeExpediteurs() ? implode(', ', $t->listeExpediteurs()) : 'Tous les SMS' }}</td>
+                    <td>
+                        {{ $t->listeExpediteurs() ? implode(', ', $t->listeExpediteurs()) : 'Tous les SMS' }}
+                        @foreach ($t->ignoresEnAttente() as $ig)
+                            <form method="post" action="{{ route('admin.relais.autoriser', $t) }}" class="no-print"
+                                  style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--danger-soft);color:var(--danger)">
+                                @csrf
+                                <input type="hidden" name="expediteur" value="{{ $ig['expediteur'] }}">
+                                <span><strong>« {{ $ig['expediteur'] }} »</strong> ignoré : {{ $ig['nombre'] }} SMS @if (!empty($ig['dernier'])), dernier le {{ \Illuminate\Support\Carbon::parse($ig['dernier'])->format('d/m H:i') }}@endif</span>
+                                <button type="submit" class="btn btn-sm btn-primary">Autoriser</button>
+                            </form>
+                        @endforeach
+                    </td>
                     <td>
                         <span class="badge {{ $t->enRetard() ? 'badge-danger' : 'badge-ok' }}">{{ $t->dernier_contact_le ? ($t->enRetard() ? 'Injoignable' : 'En ligne') : 'Jamais connecté' }}</span>
                         <span class="cell-sub" title="{{ $t->dernier_contact_le?->format('d/m/Y H:i:s') }}">{{ $fmt($t->dernier_contact_le) }}</span>

@@ -140,5 +140,6 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::put('/relais-sms/{telephone}', [RelaisController::class, 'update'])->name('relais.update');
         Route::post('/relais-sms/{telephone}/fichier', [RelaisController::class, 'fichier'])->middleware('throttle:20,1')->name('relais.fichier');
         Route::delete('/relais-sms/{telephone}', [RelaisController::class, 'destroy'])->name('relais.destroy');
+        Route::post('/relais-sms/{telephone}/autoriser', [RelaisController::class, 'autoriser'])->name('relais.autoriser');
     });
 });

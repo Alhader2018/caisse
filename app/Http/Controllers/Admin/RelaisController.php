@@ -54,7 +54,7 @@ class RelaisController extends Controller
 
     public function update(Request $request, RelaisTelephone $telephone)
     {
-        $this->autoriser($request, $telephone);
+        $this->verifierAcces($request, $telephone);
         $telephone->update($this->valider($request));
         AuditLog::record($request->user(), 'relais.modif', 'relais_telephone', $telephone->id, "Modification du téléphone Relais SMS « {$telephone->nom} »", [], $telephone->tete_de_pont_id);
         return redirect()->route('admin.relais')->with('success', "Téléphone « {$telephone->nom} » mis à jour : il appliquera les changements dans les 15 minutes.");
@@ -63,15 +63,33 @@ class RelaisController extends Controller
     /** Nouveau fichier de configuration (fichier perdu, téléphone remplacé) : l'ancien jeton cesse de fonctionner. */
     public function fichier(Request $request, RelaisTelephone $telephone): View
     {
-        $this->autoriser($request, $telephone);
+        $this->verifierAcces($request, $telephone);
         $jeton = $telephone->genererJeton();
         AuditLog::record($request->user(), 'relais.fichier', 'relais_telephone', $telephone->id, "Nouveau fichier de configuration pour « {$telephone->nom} » (ancien jeton désactivé)", [], $telephone->tete_de_pont_id);
         return $this->index($request, $this->donneesFichier($telephone, $jeton, true));
     }
 
+    /**
+     * « Autoriser » un expéditeur ignoré par le téléphone : ajouté à ses expéditeurs autorisés. Au signal de vie
+     * suivant (15 min au plus), le téléphone l'applique et renvoie les SMS de cet expéditeur des dernières 24 h.
+     */
+    public function autoriser(Request $request, RelaisTelephone $telephone)
+    {
+        $this->verifierAcces($request, $telephone);
+        $exp = trim((string) $request->validate(['expediteur' => ['required', 'string', 'max:50']])['expediteur']);
+        // Liste vide = tout est déjà autorisé : y ajouter un nom restreindrait le téléphone à ce seul expéditeur
+        if (!$telephone->expediteurAutorise($exp)) {
+            $liste = $telephone->listeExpediteurs();
+            $liste[] = $exp;
+            $telephone->forceFill(['expediteurs' => implode("\n", array_values(array_unique($liste)))])->save();
+        }
+        AuditLog::record($request->user(), 'relais.autoriser', 'relais_telephone', $telephone->id, "Expéditeur « {$exp} » autorisé sur « {$telephone->nom} »", [], $telephone->tete_de_pont_id);
+        return redirect()->route('admin.relais')->with('success', "« {$exp} » autorisé sur « {$telephone->nom} » : appliqué par le téléphone dans les 15 minutes, et ses SMS des dernières 24 h seront renvoyés.");
+    }
+
     public function destroy(Request $request, RelaisTelephone $telephone)
     {
-        $this->autoriser($request, $telephone);
+        $this->verifierAcces($request, $telephone);
         $nom = $telephone->nom;
         AuditLog::record($request->user(), 'relais.retrait', 'relais_telephone', $telephone->id, "Retrait du téléphone Relais SMS « {$nom} » : il ne peut plus envoyer de SMS", [], $telephone->tete_de_pont_id);
         $telephone->delete(); // les SMS déjà reçus sont conservés
@@ -86,7 +104,7 @@ class RelaisController extends Controller
         return $tdp;
     }
 
-    private function autoriser(Request $request, RelaisTelephone $telephone): void
+    private function verifierAcces(Request $request, RelaisTelephone $telephone): void
     {
         $tdp = $this->tdp($request);
         abort_unless($tdp && $telephone->tete_de_pont_id === $tdp->id, 404);
