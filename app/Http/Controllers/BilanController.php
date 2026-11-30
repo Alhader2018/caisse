@@ -24,6 +24,7 @@ class BilanController extends Controller
 
         $openingCash = $openingUv = 0;
         $includeOpening = true;
+        $sessionReportee = false;
         $session = null;
         if ($periode) {
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $from) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $to) || $from > $to) {
@@ -32,8 +33,8 @@ class BilanController extends Controller
             }
             $includeOpening = false;
         } else {
+            [$journee, $session, $sessionReportee] = $caisse->effectiveJournee($tdp?->id, $journee);
             $from = $to = $journee;
-            $session = $tdp ? $caisse->sessionForDay($tdp->id, $journee) : null;
             $openingCash = (int) ($session?->solde_ouv_especes ?? 0);
             $openingUv = (int) ($session?->solde_ouv_uv ?? 0);
         }
@@ -41,7 +42,8 @@ class BilanController extends Controller
         $ops = Operation::with('pdv')->where('tete_de_pont_id', $tdp?->id ?? 0)
             ->whereDate('journee', '>=', $from)->whereDate('journee', '<=', $to)->get();
         $bilan = $reports->bilan($ops, $scope, $mode, $openingCash, $openingUv, $includeOpening, $from !== $to);
-        $periodText = $from === $to ? "Journée du {$from}" : "Période du {$from} au {$to}";
+        $fr = fn (string $d) => \Illuminate\Support\Carbon::parse($d)->format('d/m/Y');
+        $periodText = $from === $to ? 'Journée du ' . $fr($from) : 'Période du ' . $fr($from) . ' au ' . $fr($to);
 
         if ($request->query('export') === 'csv') {
             return response()->streamDownload(function () use ($bilan) {
@@ -59,6 +61,6 @@ class BilanController extends Controller
 
         $debts = $reports->pdvAccounts($user->isScoped() ? $tdp?->id : null, null, null)['totals'];
 
-        return view('bilan.index', compact('tdp', 'scope', 'mode', 'periode', 'from', 'to', 'bilan', 'periodText', 'error', 'session', 'debts'));
+        return view('bilan.index', compact('tdp', 'scope', 'mode', 'periode', 'from', 'to', 'bilan', 'periodText', 'error', 'session', 'debts', 'sessionReportee'));
     }
 }

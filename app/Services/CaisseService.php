@@ -44,6 +44,28 @@ class CaisseService
         return SessionCaisse::where('tete_de_pont_id', $tdpId)->whereDate('journee', $journee)->first();
     }
 
+    /**
+     * Journée à présenter par défaut (Bilan, Journal).
+     * Aujourd'hui sans session, alors que celle d'un jour précédent est encore ouverte : les opérations
+     * en cours portent la date de cette session, c'est donc elle qu'il faut afficher.
+     *
+     * @return array{0: string, 1: ?SessionCaisse, 2: bool} [journée, session, reportée ?]
+     */
+    public function effectiveJournee(?int $tdpId, string $journee): array
+    {
+        if (!$tdpId) {
+            return [$journee, null, false];
+        }
+        $session = $this->sessionForDay($tdpId, $journee);
+        if (!$session && $journee === self::today()) {
+            $open = $this->openSession($tdpId);
+            if ($open && $open->journeeIso() < $journee) {
+                return [$open->journeeIso(), $open, true];
+            }
+        }
+        return [$journee, $session, false];
+    }
+
     public function previousClosedSession(int $tdpId, string $beforeJournee): ?SessionCaisse
     {
         return SessionCaisse::where('tete_de_pont_id', $tdpId)

@@ -5,12 +5,12 @@
     $qs = fn (array $extra) => route('bilan', array_merge(request()->except('export'), $extra));
     $total = $bilan['cash']['solde'] + $bilan['uv']['solde'];
     $soldeShown = $scope === 'caisse' ? $bilan['cash']['solde'] : ($scope === 'uv' ? $bilan['uv']['solde'] : $total);
-    $soldeLabel = ['caisse' => 'Solde Espèces (Caisse)', 'uv' => 'Solde UV (Stock)', 'global' => 'Solde Total (Espèces + UV)'][$scope];
+    $soldeLabel = ($periode ? 'Variation ' : 'Solde ') . ['caisse' => 'Espèces (Caisse)', 'uv' => 'UV (Stock)', 'global' => 'Total (Espèces + UV)'][$scope];
 @endphp
 <section class="tab-panel" data-tab-panel="bilan">
     <div class="section-header">
         <div>
-            <h2>Bilan <span class="badge {{ $soldeShown < 0 ? 'badge-danger' : 'badge-ok' }}" style="margin-left:6px">Solde : {{ fcfa($soldeShown) }}</span></h2>
+            <h2>Bilan <span class="badge {{ $soldeShown < 0 ? 'badge-danger' : 'badge-ok' }}" style="margin-left:6px">{{ $periode ? 'Variation' : 'Solde' }} : {{ fcfa($soldeShown) }}</span></h2>
             <p class="hint" style="margin:3px 0 0">{{ $tdp?->label() }} · {{ $periodText }} · solde espèces, solde UV et mouvements validés en Crédit et Débit.</p>
         </div>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
@@ -19,19 +19,30 @@
         </div>
     </div>
 
+    @if ($sessionReportee)
+        <div class="funds-alert-banner no-print" style="margin-bottom:12px">
+            <div>
+                <strong>Session du {{ \Illuminate\Support\Carbon::parse($from)->format('d/m') }} toujours ouverte</strong>
+                <span class="funds-alert-sub">Aucune session n'est encore ouverte aujourd'hui : le bilan présenté est celui de la session en cours (opérations datées du {{ \Illuminate\Support\Carbon::parse($from)->format('d/m/Y') }}). Pensez à la clôturer.</span>
+            </div>
+            @if (auth()->user()->canManage())<a class="btn btn-sm btn-primary" href="{{ route('sessions') }}">Sessions →</a>@endif
+        </div>
+    @endif
+
+    @php $kpiWord = $periode ? 'Variation' : 'Solde'; @endphp
     <div class="kpi-grid" style="margin-bottom:14px">
         <article class="kpi-card">
-            <div class="kpi-label">Solde Espèces (Caisse)</div>
+            <div class="kpi-label">{{ $kpiWord }} Espèces (Caisse)</div>
             <div class="kpi-value">{{ fcfa($bilan['cash']['solde']) }}</div>
             <div class="kpi-meta">Ouv. {{ fcfa($bilan['cash']['opening']) }} · Crédit +{{ fcfa($bilan['cash']['entrees']) }} · Débit −{{ fcfa($bilan['cash']['sorties']) }}</div>
         </article>
         <article class="kpi-card">
-            <div class="kpi-label">Solde UV (Stock)</div>
+            <div class="kpi-label">{{ $kpiWord }} UV (Stock)</div>
             <div class="kpi-value">{{ fcfa($bilan['uv']['solde']) }}</div>
             <div class="kpi-meta">Ouv. {{ fcfa($bilan['uv']['opening']) }} · Crédit +{{ fcfa($bilan['uv']['entrees']) }} · Débit −{{ fcfa($bilan['uv']['sorties']) }}</div>
         </article>
         <article class="kpi-card">
-            <div class="kpi-label">Solde Total (Espèces + UV)</div>
+            <div class="kpi-label">{{ $kpiWord }} Total (Espèces + UV)</div>
             <div class="kpi-value">{{ fcfa($total) }}</div>
             <div class="kpi-meta">Crédit PDV accordé : {{ fcfa($bilan['credit_accorde']) }}</div>
         </article>
@@ -94,8 +105,8 @@
             <tfoot>
                 <tr class="bilan-total-row"><th>Total</th><th class="num bilan-credit">{{ fcfa($bilan['total_credit']) }}</th><th class="num bilan-debit">{{ fcfa($bilan['total_debit']) }}</th></tr>
                 @if ($scope === 'global')
-                    <tr class="bilan-subsolde-row"><th>Solde Espèces (Caisse)</th><th class="num bilan-credit">{{ fcfa($bilan['cash']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
-                    <tr class="bilan-subsolde-row"><th>Solde UV (Stock)</th><th class="num bilan-credit">{{ fcfa($bilan['uv']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
+                    <tr class="bilan-subsolde-row"><th>{{ $periode ? 'Variation' : 'Solde' }} Espèces (Caisse)</th><th class="num bilan-credit">{{ fcfa($bilan['cash']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
+                    <tr class="bilan-subsolde-row"><th>{{ $periode ? 'Variation' : 'Solde' }} UV (Stock)</th><th class="num bilan-credit">{{ fcfa($bilan['uv']['solde']) }}</th><th class="num bilan-debit">—</th></tr>
                 @endif
                 <tr class="bilan-solde-row"><th>{{ $soldeLabel }}</th><th class="num bilan-credit">{{ fcfa($soldeShown) }}</th><th class="num bilan-debit">—</th></tr>
             </tfoot>

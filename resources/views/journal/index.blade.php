@@ -5,18 +5,29 @@
     $user = auth()->user();
     $qs = fn (array $extra) => route('journal', array_merge(request()->except('page'), $extra));
     $multi = $from !== $to;
+    $fr = fn (string $d) => \Illuminate\Support\Carbon::parse($d)->format('d/m/Y');
 @endphp
 <section class="tab-panel" data-tab-panel="journal">
     <div class="section-header">
         <div>
             <h2>{{ $multi ? 'Journal de la période' : 'Journal du jour' }} <span class="badge badge-muted" style="margin-left:6px">{{ $rows->count() }}</span></h2>
-            <p class="hint" style="margin:2px 0 0">Suivi de l'état de chaque opération (en attente, validée ou annulée) · {{ $multi ? "du {$from} au {$to}" : "journée du {$from}" }}</p>
+            <p class="hint" style="margin:2px 0 0">Suivi de l'état de chaque opération (en attente, validée ou annulée) · {{ $multi ? 'du ' . $fr($from) . ' au ' . $fr($to) : 'journée du ' . $fr($from) }}</p>
         </div>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <a class="btn btn-sm" href="{{ $qs([]) }}">Actualiser</a>
             <a class="btn btn-sm" href="{{ $qs(['export' => 'csv']) }}">Exporter CSV</a>
         </div>
     </div>
+
+    @if ($sessionReportee)
+        <div class="funds-alert-banner no-print" style="margin-bottom:12px">
+            <div>
+                <strong>Session du {{ \Illuminate\Support\Carbon::parse($from)->format('d/m') }} toujours ouverte</strong>
+                <span class="funds-alert-sub">Aucune session n'est encore ouverte aujourd'hui : le journal présenté est celui de la session en cours (opérations datées du {{ $fr($from) }}).@if ($user->canManage()) Pensez à la clôturer.@endif</span>
+            </div>
+            @if ($user->canManage())<a class="btn btn-sm btn-primary" href="{{ route('sessions') }}">Sessions →</a>@endif
+        </div>
+    @endif
 
     <form method="get" action="{{ route('journal') }}" class="no-print">
         <input type="hidden" name="statut" value="{{ $statut }}">

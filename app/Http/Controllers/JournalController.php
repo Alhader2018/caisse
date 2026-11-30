@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Operation;
+use App\Services\CaisseService;
 use App\Support\Caisse;
 use App\Support\Context;
 use Illuminate\Http\Request;
@@ -10,11 +11,16 @@ use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class JournalController extends Controller
 {
-    public function index(Request $request)
+    public function index(Request $request, CaisseService $caisse)
     {
         $user = $request->user();
         $tdp = Context::tdp($user);
         $journee = Context::journee($user);
+        $sessionReportee = false;
+        // Sans dates choisies : si la session de la veille est restée ouverte, on montre ses opérations
+        if (!$request->filled('from') || $user->isAgent()) {
+            [$journee, , $sessionReportee] = $caisse->effectiveJournee($tdp?->id, $journee);
+        }
 
         $from = $request->query('from') ?: $journee;
         $to = $request->query('to') ?: $from;
@@ -62,7 +68,9 @@ class JournalController extends Controller
             return $this->csv($rows, $tdp?->code ?? 'tdp', $from, $to);
         }
 
-        return view('journal.index', compact('tdp', 'rows', 'counts', 'from', 'to', 'statut', 'q', 'hFrom', 'hTo'));
+        $sessionReportee = $sessionReportee && $from === $journee && $to === $journee;
+
+        return view('journal.index', compact('tdp', 'rows', 'counts', 'from', 'to', 'statut', 'q', 'hFrom', 'hTo', 'sessionReportee'));
     }
 
     private function csv($rows, string $code, string $from, string $to): StreamedResponse
