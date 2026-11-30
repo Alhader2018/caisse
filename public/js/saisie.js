@@ -29,6 +29,12 @@
   const showGuard = (el, html, danger) => { el.innerHTML = html; el.className = 'inline-guard' + (danger ? ' guard-danger' : ''); };
   const hideGuard = (el) => { if (el) { el.innerHTML = ''; el.className = 'inline-guard hidden'; } };
 
+  /* Garde-fou « montant en milliers » (mêmes bornes que le serveur) */
+  const confirmInput = $('montantConfirme');
+  const [PETIT_MIN, PETIT_MAX] = D.petitMontant || [100, 25000];
+  const needsThousandsChoice = (m) => m !== null && m >= PETIT_MIN && m <= PETIT_MAX
+    && !(D.editingId && Number(D.editingMontant) === m); // modification sans changer le montant
+
   function deltas(type, reglement, m) {
     let c = 0, u = 0;
     switch (type) {
@@ -91,12 +97,26 @@
     montantInput.value = d === '' ? '' : spaced(parseInt(d, 10));
   }
   montantInput.addEventListener('input', () => { formatMontantField(); refresh(); });
+  // Boutons « + » : on ajoute au montant déjà saisi pour composer vite (ex. +1 M +500 000 = 1 500 000)
   document.querySelectorAll('[data-quick-amt]').forEach((b) =>
     b.addEventListener('click', () => {
-      montantInput.value = spaced(parseInt(b.dataset.quickAmt, 10));
+      const add = parseInt(b.dataset.quickAmt, 10);
+      let current = parseMontant() || 0;
+      // Un petit montant déjà tapé (probablement en milliers) ne doit pas fausser l'addition
+      if (needsThousandsChoice(current) && Number(confirmInput.value) !== current) current = 0;
+      montantInput.value = spaced(current + add);
       refresh();
+      b.classList.remove('quick-amt-pop');
+      void b.offsetWidth; // relance l'animation
+      b.classList.add('quick-amt-pop');
     })
   );
+  $('montantResetBtn')?.addEventListener('click', () => {
+    montantInput.value = '';
+    confirmInput.value = '';
+    refresh();
+    montantInput.focus();
+  });
   $('opClearBtn').addEventListener('click', () => {
     pdvInput.value = '';
     montantInput.value = '';
@@ -116,10 +136,24 @@
     const t = tile();
     const m = parseMontant();
 
-    // Garde-fou milliers (100 à 25 000 F)
-    if (m !== null && m >= 100 && m <= 25000) {
-      showGuard(thousands, `<span>Montant en milliers ? <strong>${fcfa(m)}</strong> semble petit.</span><button type="button" id="applyThousandsBtn">× 1 000 → ${fcfa(m * 1000)}</button>`);
-      $('applyThousandsBtn').addEventListener('click', () => { montantInput.value = spaced(m * 1000); refresh(); });
+    // Garde-fou milliers : entre 100 et 25 000 F, il faut choisir explicitement (« × 1 000 » ou « montant exact »)
+    if (needsThousandsChoice(m)) {
+      const ok = confirmInput.value !== '' && Number(confirmInput.value) === m;
+      if (ok) {
+        showGuard(thousands, `<span>✓ Montant de <strong>${fcfa(m)}</strong> confirmé comme exact.</span><button type="button" id="applyThousandsBtn">Non : × 1 000 → ${fcfa(m * 1000)}</button>`);
+      } else {
+        showGuard(thousands,
+          `<span><strong>Montant en milliers ?</strong> ${fcfa(m)} semble très petit. Les SMS « Retour 1300 » valent 1 300 000 F.</span>`
+          + `<button type="button" id="applyThousandsBtn" class="guard-main">× 1 000 → ${fcfa(m * 1000)}</button>`
+          + `<button type="button" id="keepAmountBtn" class="guard-sec">Le montant est exact : ${fcfa(m)}</button>`, true);
+        $('keepAmountBtn').addEventListener('click', () => { confirmInput.value = String(m); refresh(); });
+      }
+      $('applyThousandsBtn').addEventListener('click', () => {
+        montantInput.value = spaced(m * 1000);
+        confirmInput.value = '';
+        refresh();
+        montantInput.focus();
+      });
     } else {
       hideGuard(thousands);
     }
@@ -232,6 +266,18 @@
     if (sending) { e.preventDefault(); return; }
     const t = tile();
     const m = parseMontant();
+
+    // Petit montant non confirmé : on bloque et on montre le choix à faire
+    if (needsThousandsChoice(m) && Number(confirmInput.value) !== m) {
+      e.preventDefault();
+      refresh();
+      thousands.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      thousands.classList.add('guard-shake');
+      setTimeout(() => thousands.classList.remove('guard-shake'), 600);
+      $('applyThousandsBtn')?.focus();
+      if (window.showToast) window.showToast(`Montant de ${fcfa(m)} : choisissez « × 1 000 » ou confirmez qu'il est exact.`, 'error');
+      return;
+    }
     const d = t && t.needs_pdv ? digits(pdvInput.value) : '';
     if (!t || !m) return;
 

@@ -2610,3 +2610,16 @@ button.btn-link, a.btn-link { font: inherit; }
   .pf-attach input { flex: 1; width: auto; }
   .pf-pdvs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* Garde-fou « montant en milliers » : choix obligatoire */
+#thousandsGuard.guard-danger { flex-wrap: wrap; gap: 8px; padding: 10px 12px; font-size: 13px; border-width: 2px; }
+#thousandsGuard .guard-main { padding: 8px 14px; font-size: 14px; background: var(--danger, #c62828); border-color: var(--danger, #c62828); color: #ffffff; }
+#thousandsGuard .guard-sec { padding: 8px 12px; font-size: 13px; }
+.guard-shake { animation: guardShake .45s ease-in-out 1; }
+@keyframes guardShake { 0%, 100% { transform: translateX(0); } 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+.vcard-alert-small { background: #fff4e0; color: #8a4b00; }
+
+/* Boutons de montant rapides cumulatifs (« + ») */
+.quick-amounts-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: -4px 0 12px; font-size: 12px; }
+.quick-amt-pop { animation: quickPop .25s ease-out 1; }
+@keyframes quickPop { 0% { transform: scale(1); } 40% { transform: scale(.94); background: var(--primary, #ff7900); color: #000; } 100% { transform: scale(1); } }

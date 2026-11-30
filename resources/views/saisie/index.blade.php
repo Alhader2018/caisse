@@ -49,6 +49,8 @@
             @if ($editing) @method('PUT') @endif
             <input type="hidden" name="tile" id="tileInput" value="{{ $sel }}">
             @unless ($editing)<input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">@endunless
+            {{-- Montant entre 100 et 25 000 F confirmé explicitement (garde-fou « montant en milliers ») --}}
+            <input type="hidden" name="montant_confirme" id="montantConfirme" value="">
 
             <fieldset style="border:0;padding:0;margin:0;min-width:0" @disabled($locked)>
                 @foreach ([1, 2] as $row)
@@ -106,10 +108,15 @@
                     </div>
                 </div>
 
+                {{-- Chaque bouton AJOUTE son montant à celui déjà saisi (ex. +1 M puis +500 000 = 1 500 000) --}}
                 <div class="quick-amounts">
                     @foreach (Caisse::QUICK_AMOUNTS as $a)
-                        <button type="button" class="quick-amt-btn" data-quick-amt="{{ $a }}">{{ $quickLabels[$a] ?? number_format($a, 0, ',', ' ') }}</button>
+                        <button type="button" class="quick-amt-btn" data-quick-amt="{{ $a }}" title="Ajouter {{ number_format($a, 0, ',', ' ') }} F au montant">+{{ $quickLabels[$a] ?? number_format($a, 0, ',', ' ') }}</button>
                     @endforeach
+                </div>
+                <div class="quick-amounts-foot">
+                    <span class="hint" style="margin:0">Les boutons s'additionnent : +1 M puis +500 000 = 1 500 000 F.</span>
+                    <button type="button" id="montantResetBtn" class="btn-link">Montant à 0</button>
                 </div>
 
                 <div class="saisie-actions">
@@ -144,5 +151,5 @@
 
 @push('scripts')
 <script>window.SAISIE = @json($clientData);</script>
-<script src="{{ asset('js/saisie.js') }}?v=31" defer></script>
+<script src="{{ asset('js/saisie.js') }}?v=33" defer></script>
 @endpush

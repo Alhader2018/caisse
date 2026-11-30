@@ -51,6 +51,19 @@ final class Caisse
     public const QUICK_AMOUNTS = [100000, 200000, 250000, 300000, 500000, 700000, 1000000, 1500000, 2000000, 3000000, 5000000, 10000000];
 
     /**
+     * Garde-fou « montant en milliers » : les agents écrivent souvent 1300 pour 1 300 000 F.
+     * Entre ces bornes, le montant doit être confirmé explicitement à la saisie
+     * (audit du registre manuel 25–27/11 : 76 retours repris en milliers, 135 M F oubliés).
+     */
+    public const PETIT_MONTANT_MIN = 100;
+    public const PETIT_MONTANT_MAX = 25000;
+
+    public static function isPetitMontant(?int $montant): bool
+    {
+        return $montant !== null && $montant >= self::PETIT_MONTANT_MIN && $montant <= self::PETIT_MONTANT_MAX;
+    }
+
+    /**
      * Les 10 tuiles de saisie (2 rangées de 5).
      */
     public const TILES = [

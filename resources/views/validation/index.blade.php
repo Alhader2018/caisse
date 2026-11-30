@@ -46,13 +46,14 @@
                 $meta = Caisse::OP_STATUTS[$op->statut] ?? ['label' => $op->statut, 'badge' => 'muted'];
                 $pending = $op->statut === 'en_attente';
                 $warn = $warnings[$op->id] ?? null;
+                $petit = $pending ? ($petits[$op->id] ?? null) : null;
                 $sub = array_filter([
                     $op->createdBy ? 'Saisi par ' . $op->createdBy->nom : null,
                     $op->reference_op ? 'Réf. ' . $op->reference_op : null,
                     $op->commentaire,
                 ]);
             @endphp
-            <article class="vcard vcard-{{ $op->statut }} {{ $warn ? 'vcard-warn' : '' }}" data-op-id="{{ $op->id }}">
+            <article class="vcard vcard-{{ $op->statut }} {{ ($warn || $petit) ? 'vcard-warn' : '' }}" data-op-id="{{ $op->id }}">
                 <div class="vcard-main">
                     <div class="vcard-top">
                         <span class="val-order-num">#{{ $i + 1 }}</span>
@@ -66,6 +67,7 @@
                     </div>
                     @if ($sub)<div class="cell-sub">{{ implode(' · ', $sub) }}</div>@endif
                     @if ($op->motif_annulation)<div class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</div>@endif
+                    @if ($petit)<div class="vcard-alert vcard-alert-small">⚠ {{ $petit }}</div>@endif
                     @if ($pending && $warn)<div class="vcard-alert">⚠ {{ $warn }}</div>@endif
                 </div>
 

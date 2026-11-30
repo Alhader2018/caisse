@@ -16,6 +16,22 @@ class OperationController extends Controller
     {
     }
 
+    /**
+     * Montant suspect d'avoir été saisi en milliers (ex. 1 300 au lieu de 1 300 000) :
+     * refusé tant que la personne n'a pas confirmé explicitement ce montant précis.
+     */
+    private function assertMontantConfirme(Request $request): void
+    {
+        $montant = Caisse::parseMontant($request->input('montant'));
+        if (!Caisse::isPetitMontant($montant)) {
+            return;
+        }
+        if (Caisse::parseMontant($request->input('montant_confirme')) !== $montant) {
+            throw new CaisseException('Montant de ' . Caisse::formatF($montant) . ' : ne s\'agit-il pas de '
+                . Caisse::formatF($montant * 1000) . ' ? Choisissez « × 1 000 » ou confirmez que le montant est exact.');
+        }
+    }
+
     private function payload(Request $request): array
     {
         [$type, $reglement] = array_pad(explode(':', (string) $request->input('tile', '')), 2, '');
@@ -39,6 +55,8 @@ class OperationController extends Controller
         if (!$tdpId) {
             throw new CaisseException('Aucune tête de pont sélectionnée.');
         }
+        $this->assertMontantConfirme($request);
+
         // Anti double-enregistrement (connexion lente, double appui, renvoi du formulaire) :
         // chaque formulaire de saisie porte un identifiant unique, accepté une seule fois.
         $cle = (string) $request->input('cle_envoi', '');
@@ -74,6 +92,10 @@ class OperationController extends Controller
 
     public function update(Request $request, Operation $operation)
     {
+        // Montant inchangé : pas de nouvelle confirmation demandée lors d'une simple modification
+        if (Caisse::parseMontant($request->input('montant')) !== (int) $operation->montant) {
+            $this->assertMontantConfirme($request);
+        }
         $this->caisse->updateOperation($request->user(), $operation, $this->payload($request));
         return redirect()->route('journal')->with('success', 'Opération modifiée.');
     }

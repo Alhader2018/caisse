@@ -46,7 +46,17 @@ class ValidationController extends Controller
             }
         }
 
+        // Montant suspect d'avoir été saisi en milliers (1 300 au lieu de 1 300 000)
+        $petits = [];
+        foreach ($ops->where('statut', 'en_attente') as $op) {
+            if (Caisse::isPetitMontant((int) $op->montant)) {
+                $petits[$op->id] = 'Montant inhabituellement petit : ' . Caisse::formatF($op->montant)
+                    . ' — vérifiez qu\'il ne s\'agit pas de ' . Caisse::formatF($op->montant * 1000) . '.';
+            }
+        }
+
         return view('validation.index', [
+            'petits' => $petits,
             'tdp' => $tdp, 'session' => $session, 'list' => $list, 'counts' => $counts, 'filter' => $filter,
             'pendingTotal' => $pendingTotal, 'available' => $available, 'todaySession' => $todaySession,
             'motifs' => Caisse::MOTIFS_ANNULATION, 'warnings' => $warnings,

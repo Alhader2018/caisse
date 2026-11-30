@@ -50,7 +50,8 @@ class CaisseTest extends TestCase
 
     private function op(User $u, string $tile, int $montant, string $pdv = '76000001', array $extra = [])
     {
-        return $this->actingAs($u)->post(route('operations.store'), array_merge(['tile' => $tile, 'montant' => (string) $montant, 'pdv_numero' => $pdv], $extra));
+        // Par défaut le montant est confirmé (garde-fou « montant en milliers » testé à part)
+        return $this->actingAs($u)->post(route('operations.store'), array_merge(['tile' => $tile, 'montant' => (string) $montant, 'pdv_numero' => $pdv, 'montant_confirme' => (string) $montant], $extra));
     }
 
     private function sessionT1(): SessionCaisse
@@ -231,7 +232,7 @@ class CaisseTest extends TestCase
         $op = Operation::firstOrFail();
         $this->close($this->tdp, 150000, 950000);
 
-        $this->actingAs($this->tdp)->put(route('operations.update', $op), ['tile' => 'achat_uv:especes', 'montant' => '10000', 'pdv_numero' => '76000001'])
+        $this->actingAs($this->tdp)->put(route('operations.update', $op), ['tile' => 'achat_uv:especes', 'montant' => '10000', 'montant_confirme' => '10000', 'pdv_numero' => '76000001'])
             ->assertSessionHas('error', fn ($m) => str_contains($m, 'verrouillée'));
         $this->actingAs($this->admin)->delete(route('operations.destroy', $op))->assertSessionHas('error');
         $this->actingAs($this->tdp)->post(route('operations.cancel', $op), ['motif' => 'Erreur'])->assertSessionHas('error');
@@ -300,6 +301,27 @@ class CaisseTest extends TestCase
         $this->actingAs($this->tdp2)->get(route('sessions.fiche', $s))->assertForbidden();
         $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])->getJson(route('rapprochement.operations'))->assertOk()->assertJsonCount(1, 'operations');
         $this->actingAs($this->agent)->get(route('home'))->assertRedirect(route('saisie'));
+    }
+
+    public function test_montant_en_milliers_doit_etre_confirme(): void
+    {
+        $this->open($this->tdp, 100000, 5000000);
+
+        // « Retour 1300 » : 1 300 F sans confirmation → refusé, rien n'est enregistré
+        $this->op($this->agent, 'achat_uv:especes', 1300, '76000001', ['montant_confirme' => ''])
+            ->assertSessionHas('error', fn ($m) => str_contains($m, "ne s'agit-il pas de") && str_contains($m, '× 1 000'));
+        // Confirmation d'un autre montant que celui saisi → refusé aussi
+        $this->op($this->agent, 'achat_uv:especes', 1300, '76000001', ['montant_confirme' => '1000'])->assertSessionHas('error');
+        $this->assertSame(0, Operation::count());
+
+        // Montant confirmé explicitement → accepté
+        $this->op($this->agent, 'achat_uv:especes', 1300, '76000001', ['montant_confirme' => '1300'])->assertSessionMissing('error');
+        // Montant normal → aucune confirmation demandée
+        $this->op($this->agent, 'achat_uv:especes', 1300000, '76000002', ['montant_confirme' => ''])->assertSessionMissing('error');
+        $this->assertSame(2, Operation::count());
+
+        // La tête de pont voit l'alerte sur la carte à valider
+        $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee('Montant inhabituellement petit');
     }
 
     public function test_commande_creation_admin(): void

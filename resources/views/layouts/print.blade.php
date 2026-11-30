@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>@yield('title') · Caisse UV</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=35">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=37">
 </head>
 <body class="print-page">
 <div class="print-toolbar">

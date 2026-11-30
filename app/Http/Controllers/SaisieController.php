@@ -73,6 +73,8 @@ class SaisieController extends Controller
                 'available' => $available,
                 'isAgent' => $user->isAgent(),
                 'editingId' => $editing?->id,
+                'editingMontant' => $editing?->montant,
+                'petitMontant' => [Caisse::PETIT_MONTANT_MIN, Caisse::PETIT_MONTANT_MAX],
                 'dayOps' => $ops->where('statut', '<>', 'annulee')->map(fn ($o) => [
                     'id' => $o->id, 'type_op' => $o->type_op, 'reglement' => $o->reglement,
                     'pdv_numero' => (string) $o->pdv_numero, 'montant' => $o->montant, 'heure' => $o->heure,
