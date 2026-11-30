@@ -8,6 +8,7 @@ use App\Services\CaisseService;
 use App\Support\Caisse;
 use App\Support\Context;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class OperationController extends Controller
 {
@@ -38,7 +39,23 @@ class OperationController extends Controller
         if (!$tdpId) {
             throw new CaisseException('Aucune tête de pont sélectionnée.');
         }
-        $res = $this->caisse->createOperation($user, $tdpId, $this->payload($request));
+        // Anti double-enregistrement (connexion lente, double appui, renvoi du formulaire) :
+        // chaque formulaire de saisie porte un identifiant unique, accepté une seule fois.
+        $cle = (string) $request->input('cle_envoi', '');
+        $cacheKey = $cle !== '' ? 'saisie-envoi:' . $user->id . ':' . sha1($cle) : null;
+        if ($cacheKey && !Cache::add($cacheKey, true, now()->addHours(12))) {
+            return redirect()->route('saisie')->with('warning', 'Cette opération a déjà été enregistrée (envoi en double ignoré). Vérifiez le journal avant de la ressaisir.');
+        }
+
+        try {
+            $res = $this->caisse->createOperation($user, $tdpId, $this->payload($request));
+        } catch (\Throwable $e) {
+            // Échec : le même formulaire, une fois corrigé, doit pouvoir être renvoyé.
+            if ($cacheKey) {
+                Cache::forget($cacheKey);
+            }
+            throw $e;
+        }
         $op = $res['operation'];
 
         $msg = $user->isAgent()
@@ -70,12 +87,14 @@ class OperationController extends Controller
     public function validateOp(Request $request, Operation $operation)
     {
         $this->caisse->validateOperation($request->user(), $operation);
-        return back()->with('success', 'Opération validée : ' . $operation->target() . ' · ' . Caisse::formatF($operation->montant) . '.');
+        $msg = 'Opération validée : ' . $operation->target() . ' · ' . Caisse::formatF($operation->montant) . '.';
+        return $request->expectsJson() ? response()->json(['ok' => true, 'message' => $msg]) : back()->with('success', $msg);
     }
 
     public function cancel(Request $request, Operation $operation)
     {
         $this->caisse->cancelOperation($request->user(), $operation, (string) $request->input('motif', ''));
-        return back()->with('success', 'Opération annulée.');
+        $msg = 'Opération annulée.';
+        return $request->expectsJson() ? response()->json(['ok' => true, 'message' => $msg]) : back()->with('success', $msg);
     }
 }

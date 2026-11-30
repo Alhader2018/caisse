@@ -48,6 +48,7 @@
             @csrf
             @if ($editing) @method('PUT') @endif
             <input type="hidden" name="tile" id="tileInput" value="{{ $sel }}">
+            @unless ($editing)<input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">@endunless
 
             <fieldset style="border:0;padding:0;margin:0;min-width:0" @disabled($locked)>
                 @foreach ([1, 2] as $row)
@@ -143,5 +144,5 @@
 
 @push('scripts')
 <script>window.SAISIE = @json($clientData);</script>
-<script src="{{ asset('js/saisie.js') }}?v=30" defer></script>
+<script src="{{ asset('js/saisie.js') }}?v=31" defer></script>
 @endpush

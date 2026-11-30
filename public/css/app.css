@@ -2407,3 +2407,94 @@ button.btn-link, a.btn-link { font: inherit; }
 .print-page th { background: #f1f5f9; }
 .print-page .num { text-align: right; }
 @media print { .print-page .print-toolbar { display: none; } .print-page .session-print-sheet { padding: 0; } }
+
+/* Envoi en cours (anti double-enregistrement) et actualisation automatique de la validation */
+.btn-save-main.is-sending,
+.btn-save-main:disabled { opacity: .75; cursor: progress; }
+.btn-val-ok:disabled, .btn-val-cancel-solid:disabled { opacity: .6; cursor: progress; }
+.val-refresh-status { font-size: 11.5px; color: var(--muted, #666); white-space: nowrap; }
+.val-refresh-status.is-error { color: var(--danger, #c00); }
+#valLive.is-loading { opacity: .7; transition: opacity .15s; }
+.val-header-compact { margin-bottom: 10px; }
+.val-header-compact .val-header-right { width: 100%; justify-content: flex-start; gap: 8px; }
+.val-header-compact .val-refresh-status { margin-left: auto; }
+
+/* ==================== Mobile (téléphone) ==================== */
+@media screen and (max-width: 720px) {
+  /* En-tête compact : la barre utilitaire tient sur deux lignes */
+  .orange-header-inner { padding: 0 10px; }
+  .slim-topbar { gap: 6px 10px; padding: 6px 0; font-size: 12px; }
+  .slim-left, .slim-right { gap: 6px; }
+  .slim-left .slim-sep, .slim-right .slim-sep { display: none; }
+  .slim-control { max-width: 46vw; font-size: 12px !important; }
+  .slim-session-pill { font-size: 11px; padding: 2px 6px; }
+  .slim-user { max-width: 52vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; }
+  .slim-right button[onclick*="print"] { display: none; }
+  .slim-btn { padding: 3px 6px; font-size: 12px; }
+
+  /* Menu principal : une seule ligne qui défile horizontalement */
+  .main-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    gap: 0;
+  }
+  .main-tabs::-webkit-scrollbar { display: none; }
+  .main-tabs .orange-brand-square { display: none; }
+  .main-tab { flex: 0 0 auto; padding: 12px 11px 10px; font-size: 13.5px; white-space: nowrap; border-bottom-width: 3px; }
+  .topbar-toggle-btn { flex: 0 0 auto; margin: 0 4px 0 8px; padding: 4px 8px; }
+
+  /* Contenu : moins de marges perdues */
+  .app-content-wrap { margin-top: 10px; padding: 0 8px; }
+  .tab-surface { padding: 12px 10px 16px; border-radius: 8px; }
+
+  /* Onglets de filtre : une ligne défilante au lieu d'un empilement */
+  .tabs-row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs-row::-webkit-scrollbar { display: none; }
+  .tab-btn { flex: 0 0 auto; white-space: nowrap; }
+
+  /* Page Opérations : soldes sur une ligne, tableau en cartes */
+  .val-header-compact .val-header-right { gap: 6px; }
+  .val-balances-bar { flex-wrap: nowrap; gap: 6px; width: 100%; }
+  .val-bal-chip { flex: 1 1 0; padding: 5px 8px; font-size: 11.5px; line-height: 1.3; }
+  .val-bal-chip strong { display: block; font-size: 13.5px; }
+  .val-header-compact .val-refresh-status { margin-left: 0; flex: 1; }
+  .val-toolbar { gap: 8px; }
+
+  .val-table-wrap { overflow: visible; border: 0; }
+  .val-table, .val-table tbody { display: block; width: 100%; }
+  .val-table thead { display: none; }
+  .val-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "num amt" "type type" "act act";
+    gap: 4px 10px;
+    padding: 10px;
+    margin-bottom: 8px;
+    border: 1px solid var(--border, #e5e5e5);
+    border-radius: 10px;
+    background: #ffffff;
+  }
+  .val-table tbody tr.val-row-pending { border-left: 4px solid var(--primary); }
+  .val-table tbody td { display: block; padding: 0 !important; border: 0 !important; min-width: 0; }
+  .val-table tbody td:nth-child(1) { grid-area: num; }
+  .val-table tbody td:nth-child(2) { grid-area: amt; text-align: right; }
+  .val-table tbody td:nth-child(3) { grid-area: type; }
+  .val-table tbody td:nth-child(4) { grid-area: act; }
+  .val-table tbody td.empty-cell { grid-column: 1 / -1; text-align: center; }
+  .val-table tbody tr:has(td.empty-cell) { display: block; }
+  .val-pdv-number { font-size: 16px; }
+  .val-amount { font-size: 16.5px; }
+  .val-actions { flex-direction: row; gap: 8px; margin-top: 4px; }
+  .val-actions > * { flex: 1 1 0; }
+  .val-actions .inline-form .btn-val-ok { width: 100%; }
+  .btn-val-ok, .btn-val-cancel { min-height: 44px; width: 100%; min-width: 0; }
+
+  /* Tableaux des autres pages : défilement horizontal propre */
+  .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+
+  /* Saisie : tuiles et montants plus serrés */
+  .op-tile { padding: 8px 6px; }
+  .big-input { font-size: 22px !important; height: 52px; }
+}

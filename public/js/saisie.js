@@ -212,7 +212,24 @@
   if (pdvInput.value) pdvCheck();
 
   /* ---------- Confirmations avant envoi ---------- */
+  let sending = false;
+  const submitBtn = $('opSubmitBtn');
+  const submitLabel = submitBtn.textContent;
+  let slowTimer = null;
+
+  // Retour arrière du navigateur (page restaurée depuis le cache) : rendre le bouton à nouveau utilisable.
+  window.addEventListener('pageshow', (ev) => {
+    if (!ev.persisted) return;
+    sending = false;
+    clearTimeout(slowTimer);
+    submitBtn.disabled = false;
+    submitBtn.classList.remove('is-sending');
+    submitBtn.textContent = submitLabel;
+  });
+
   form.addEventListener('submit', (e) => {
+    // Un envoi est déjà en cours (connexion lente) : on ignore tout nouvel appui.
+    if (sending) { e.preventDefault(); return; }
     const t = tile();
     const m = parseMontant();
     const d = t && t.needs_pdv ? digits(pdvInput.value) : '';
@@ -239,9 +256,16 @@
       e.preventDefault();
       return;
     }
-    const btn = $('opSubmitBtn');
-    btn.disabled = true;
-    btn.textContent = 'Enregistrement…';
+    sending = true;
+    // Désactivé juste après le départ de l'envoi (un bouton désactivé trop tôt ne serait pas transmis).
+    setTimeout(() => { submitBtn.disabled = true; }, 0);
+    submitBtn.classList.add('is-sending');
+    submitBtn.textContent = 'Enregistrement…';
+    form.setAttribute('aria-busy', 'true');
+    slowTimer = setTimeout(() => {
+      submitBtn.textContent = 'Connexion lente… patientez';
+      if (window.showToast) window.showToast("Connexion lente : l'enregistrement est en cours, n'appuyez pas une seconde fois.");
+    }, 4000);
   });
 
   selectTile(tileInput.value, false);

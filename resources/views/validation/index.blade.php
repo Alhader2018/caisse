@@ -3,17 +3,15 @@
 @section('content')
 @use('App\Support\Caisse')
 <section class="tab-panel" data-tab-panel="validation">
-    <div class="val-header">
-        <div>
-            <h2>Opérations</h2>
-            <p class="hint" style="margin:2px 0 0">Opérations saisies par ordre d'arrivée. Touchez « Validé » pour exécuter ou « Annuler » pour rejeter.</p>
-        </div>
+<div id="valLive">
+    <div class="val-header val-header-compact">
         <div class="val-header-right no-print">
             <div class="val-balances-bar">
                 <span class="val-bal-chip">Espèces dispo : <strong>{{ $available ? fcfa($available['especes']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
                 <span class="val-bal-chip">UV dispo : <strong>{{ $available ? fcfa($available['uv']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
             </div>
-            <a class="btn btn-sm" href="{{ route('validation', ['filtre' => $filter]) }}">Actualiser</a>
+            <span id="valRefreshStatus" class="val-refresh-status" aria-live="polite"></span>
+            <a class="btn btn-sm" data-val-refresh href="{{ route('validation', ['filtre' => $filter]) }}">Actualiser</a>
         </div>
     </div>
 
@@ -35,7 +33,7 @@
     <div class="val-toolbar no-print">
         <div class="tabs-row" style="margin:0">
             @foreach (['en_attente' => 'En attente', 'validee' => 'Validées', 'annulee' => 'Annulées', 'all' => 'Toutes'] as $k => $lbl)
-                <a class="tab-btn {{ $filter === $k ? 'active' : '' }}" href="{{ route('validation', ['filtre' => $k]) }}">{{ $lbl }}@if ($k !== 'all') ({{ $counts[$k] }})@endif</a>
+                <a data-val-filter class="tab-btn {{ $filter === $k ? 'active' : '' }}" href="{{ route('validation', ['filtre' => $k]) }}">{{ $lbl }}@if ($k !== 'all') ({{ $counts[$k] }})@endif</a>
             @endforeach
         </div>
         <div class="val-pending-total">Total en attente : <strong>{{ fcfa($pendingTotal) }}</strong></div>
@@ -73,7 +71,7 @@
                     <td class="no-print">
                         @if ($op->statut === 'en_attente' && $session)
                             <div class="val-actions">
-                                <form class="inline-form" method="post" action="{{ route('operations.validate', $op) }}">@csrf<button type="submit" class="btn-val-ok">Validé</button></form>
+                                <form class="inline-form" data-val-action method="post" action="{{ route('operations.validate', $op) }}">@csrf<button type="submit" class="btn-val-ok">Validé</button></form>
                                 <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}">Annuler</button>
                             </div>
                         @else
@@ -90,6 +88,7 @@
             </tbody>
         </table>
     </div>
+</div>
 </section>
 
 <dialog id="cancelOpModal" class="modal modal-compact">
@@ -105,7 +104,7 @@
                 <button type="button" class="motif-chip" data-motif="{{ $m }}">{{ $m }}</button>
             @endforeach
         </div>
-        <form id="cancelOpForm" method="post" style="margin-top:12px">
+        <form id="cancelOpForm" data-val-action method="post" style="margin-top:12px">
             @csrf
             <div class="field">
                 <label for="cancelMotifInput">Motif d'annulation (obligatoire)</label>
@@ -121,31 +120,5 @@
 @endsection
 
 @push('scripts')
-<script>
-(function () {
-  var dlg = document.getElementById('cancelOpModal');
-  var form = document.getElementById('cancelOpForm');
-  var input = document.getElementById('cancelMotifInput');
-  var chips = dlg.querySelectorAll('[data-motif]');
-  document.querySelectorAll('[data-cancel]').forEach(function (b) {
-    b.addEventListener('click', function () {
-      form.action = b.dataset.cancel;
-      document.getElementById('cancelOpSummary').textContent = b.dataset.summary;
-      input.value = '';
-      chips.forEach(function (c) { c.classList.remove('active'); });
-      dlg.showModal();
-      input.focus();
-    });
-  });
-  chips.forEach(function (c) {
-    c.addEventListener('click', function () {
-      input.value = c.dataset.motif;
-      chips.forEach(function (x) { x.classList.toggle('active', x === c); });
-      input.focus();
-    });
-  });
-  dlg.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { dlg.close(); }); });
-  dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
-})();
-</script>
+<script src="{{ asset('js/validation.js') }}?v=2" defer></script>
 @endpush
