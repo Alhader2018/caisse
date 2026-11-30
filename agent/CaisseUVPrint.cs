@@ -30,14 +30,14 @@ using Microsoft.Win32;
 [assembly: AssemblyTitle("Caisse UV Print")]
 [assembly: AssemblyDescription("Agent d'impression des tickets Caisse UV")]
 [assembly: AssemblyProduct("Caisse UV")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.0.1.0")]
+[assembly: AssemblyFileVersion("1.0.1.0")]
 
 namespace CaisseUV
 {
     static class Program
     {
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
         public const string AppName = "Caisse UV Print";
         public const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string RunValue = "CaisseUVPrint";
@@ -311,7 +311,7 @@ namespace CaisseUV
             Action<string> raw = delegate (string s) { foreach (char c in s) b.Add((byte)c); };
             Action<string> line = delegate (string s) { b.AddRange(cp850.GetBytes(s + "\n")); };
             // NB : \u001B = ESC, \u001D = GS (pas de \x en C# : sa longueur est variable)
-            raw("\u001B@" + "\u001Bt\u0002" + "\u001Ba\u0001" + "\u001BE\u0001" + "\u001D!\u0011");
+            raw("\u001B@" + "\u001Ba\u0001" + "\u001BE\u0001" + "\u001D!\u0011");
             line("CAISSE UV PRINT");
             raw("\u001D!\u0000" + "\u001BE\u0000");
             line("Ticket de test de l'agent");
@@ -321,7 +321,7 @@ namespace CaisseUV
             line("Imprimante : " + printer);
             line("Poste      : " + Environment.MachineName);
             line("Date       : " + DateTime.Now.ToString("dd/MM/yyyy HH:mm"));
-            line("Accents    : é è à ç ô ù É À");
+            line("Texte sans accents : compatible toutes imprimantes");
             raw("\u001Ba\u0001");
             line("------------------------------------------------");
             line("L'impression directe fonctionne.");

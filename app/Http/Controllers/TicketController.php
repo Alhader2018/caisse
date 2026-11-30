@@ -35,12 +35,14 @@ class TicketController extends Controller
         $data = $request->validate([
             'ticket_pied'    => ['nullable', 'string', 'max:160'],
             'ticket_largeur' => ['nullable', 'integer', 'in:32,42,48'],
+            'ticket_copies'  => ['nullable', 'integer', 'between:1,3'],
         ]);
         $tdp->update([
             'ticket_auto'    => $request->boolean('ticket_auto'),
             'ticket_pied'    => trim((string) ($data['ticket_pied'] ?? '')),
             'ticket_largeur' => (int) ($data['ticket_largeur'] ?? 48),
             'ticket_tiroir'  => $request->boolean('ticket_tiroir'),
+            'ticket_copies'  => (int) ($data['ticket_copies'] ?? 1),
         ]);
         AuditLog::record($user, 'tdp.ticket', 'tdp', $tdp->id,
             'Ticket après validation : ' . ($tdp->ticket_auto ? 'activé' : 'désactivé'), [], $tdp->id);
@@ -96,8 +98,11 @@ class TicketController extends Controller
     private function escpos(Operation $op, ?TeteDePont $tdp, bool $essai = false)
     {
         return response()->json([
-            'ok'   => true,
-            'data' => base64_encode(EscPosTicket::forOperation($op, $tdp, $essai)),
+            'ok'     => true,
+            'data'   => base64_encode(EscPosTicket::forOperation($op, $tdp, $essai)),
+            // Libellé de l'opération : nom du document dans la file d'impression Windows
+            'titre'  => ($essai ? 'Essai - ' : 'N° ' . $op->id . ' - ') . EscPosTicket::titre($op),
+            'copies' => EscPosTicket::copies($tdp),
         ]);
     }
 }

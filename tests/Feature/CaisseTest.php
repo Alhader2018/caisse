@@ -171,16 +171,36 @@ class CaisseTest extends TestCase
 
         $j = $this->actingAs($this->tdp)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->assertOk()->json();
         $bin = base64_decode($j['data'], true);
-        $this->assertStringStartsWith("\x1B@\x1Bt\x02", $bin);        // initialisation + PC850
+        $this->assertStringStartsWith("\x1B@", $bin);                  // initialisation
         $this->assertStringContainsString("\x1DV\x42\x00", $bin);      // coupe
         $this->assertStringEndsWith("\x1Bp\x00\x19\xFA", $bin);         // tiroir-caisse
-        $this->assertStringContainsString(mb_convert_encoding('N° opération', 'CP850', 'UTF-8'), $bin);
+        // Texte en ASCII pur (accents retirés) : s'imprime correctement sur toutes les imprimantes
+        $text = preg_replace('/\x1B(@|[aE!].)|\x1D(!.|V..)|\x1Bp.../s', '', $bin);
+        $this->assertMatchesRegularExpression('/^[\x0A\x20-\x7E]*$/', $text);
+        $this->assertStringContainsString('No operation', $bin);
+        $this->assertStringContainsString('Note@ piegee', $bin);     // commande ESC retirée, accents retirés
+        // Libellé de l'opération en titre du ticket et en nom de document d'impression
+        $this->assertStringContainsString('ACHAT (A CREDIT)', $bin);
+        $this->assertSame('N° ' . $op->id . ' - Achat (à crédit)', $j['titre']);
         $this->assertStringContainsString('200 000 F', $bin);
         $this->assertStringNotContainsString("Note\x1B@", $bin);        // pas de commande glissée par une saisie
         foreach (explode("\n", $bin) as $line) {                        // aucune ligne plus large que le papier
             $plain = preg_replace('/\x1B(@|[taE!].)|\x1D(!.|V..)|\x1Bp.../s', '', $line);
             $this->assertLessThanOrEqual(32, strlen($plain), $plain);
         }
+
+        // Nombre d'impressions : 2 exemplaires coupés séparément, tiroir ouvert une seule fois
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), ['ticket_largeur' => '32', 'ticket_tiroir' => '1', 'ticket_copies' => '2'])->assertRedirect();
+        $this->assertSame(2, $this->t1->fresh()->ticket_copies);
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), ['ticket_copies' => '5'])->assertSessionHasErrors('ticket_copies');
+        $j = $this->actingAs($this->tdp)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->assertOk()->json();
+        $bin = base64_decode($j['data'], true);
+        $this->assertSame(2, $j['copies']);
+        $this->assertSame(2, substr_count($bin, "\x1DV\x42\x00"));
+        $this->assertSame(1, substr_count($bin, "\x1Bp\x00\x19\xFA"));
+        $this->assertStringContainsString('Exemplaire 2/2', $bin);
+        $this->actingAs($this->tdp)->get(route('operations.ticket', $op))->assertOk()
+            ->assertSee('Exemplaire 2/2')->assertSee('ACHAT (À CRÉDIT)');
 
         // Une autre tête de pont n'y a pas accès ; ticket d'essai disponible
         $this->actingAs($this->tdp2)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->assertForbidden();

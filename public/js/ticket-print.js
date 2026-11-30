@@ -66,7 +66,7 @@
         var opts = withTimeout(20000);
         opts.method = 'POST';
         opts.headers = { 'Content-Type': 'application/json' };
-        opts.body = JSON.stringify({ data: j.data, titre: 'Ticket' });
+        opts.body = JSON.stringify({ data: j.data, titre: j.titre || 'Ticket' });
         return fetch(AGENT + '/print', opts);
       })
       .then(function (r) {

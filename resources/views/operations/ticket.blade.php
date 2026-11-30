@@ -8,7 +8,8 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Ticket {{ $essai ? "d'essai" : '#' . $op->id }} · Caisse UV</title>
+    {{-- Nom du document d'impression : numéro + libellé de l'opération --}}
+    <title>{{ $essai ? 'Essai' : 'N° ' . $op->id }} - {{ $op->fullLabel() }} · Caisse UV</title>
     <style>
         @page { size: 80mm auto; margin: 0; }
         * { box-sizing: border-box; }
@@ -32,18 +33,22 @@
         .actions { width: 72mm; margin: 10px auto; display: flex; gap: 8px; }
         .actions button { flex: 1; height: 40px; font-size: 14px; font-weight: 700; border: 1px solid #000; background: #ff7900; cursor: pointer; }
         .actions button.sec { background: #fff; }
+        .title .kind { display: block; font-size: 11px; font-weight: 400; letter-spacing: 0; }
+        .ticket + .ticket { break-before: page; page-break-before: always; }
         @media print { .actions { display: none; } }
         @media screen { body { background: #eee; } .ticket { background: #fff; padding: 4mm 3mm 6mm; margin-top: 10px; box-shadow: 0 1px 6px rgba(0,0,0,.15); width: 80mm; } }
     </style>
 </head>
 <body>
+@php $copies = \App\Support\EscPosTicket::copies($tdp); @endphp
+@for ($num = 1; $num <= $copies; $num++)
 <div class="ticket">
     <div class="c tdp">{{ $tdp?->nom ?? 'Caisse UV' }}</div>
     <div class="c muted">
         {{ $tdp?->code }}@if ($tdp?->numero) · N° {{ fpdv($tdp->numero) }}@endif
     </div>
 
-    <div class="c title">{{ $essai ? "TICKET D'ESSAI" : 'TICKET DE VALIDATION' }}</div>
+    <div class="c title">{{ mb_strtoupper($op->fullLabel()) }}<span class="kind">{{ $essai ? "Ticket d'essai" : 'Ticket de validation' }}</span></div>
 
     <div class="row"><span>N° opération</span><span>{{ $essai ? '—' : str_pad((string) $op->id, 6, '0', STR_PAD_LEFT) }}</span></div>
     <div class="row"><span>Journée</span><span>{{ $op->journee?->format('d/m/Y') }}</span></div>
@@ -52,7 +57,6 @@
 
     <div class="sep"></div>
 
-    <div class="b" style="font-size:13.5px">{{ $op->fullLabel() }}</div>
     @if ($op->pdv_numero)
         <div class="row"><span>PDV</span><span>{{ fpdv($op->pdv_numero) }}</span></div>
         @if ($op->pdv?->responsable)<div class="row"><span>Responsable</span><span>{{ $op->pdv->responsable }}</span></div>@endif
@@ -80,8 +84,10 @@
     <div class="c foot">
         @if ($tdp?->ticket_pied)<div class="b">{{ $tdp->ticket_pied }}</div>@endif
         <div>Caisse UV · imprimé le {{ now()->format('d/m/Y H:i') }}</div>
+        @if ($copies > 1)<div>Exemplaire {{ $num }}/{{ $copies }}</div>@endif
     </div>
 </div>
+@endfor
 
 <div class="actions">
     <button type="button" onclick="window.print()">Imprimer</button>

@@ -42,6 +42,14 @@
                             @endforeach
                         </select>
                     </div>
+                    <div class="field">
+                        <label for="ticketCopies">Nombre d'impressions par ticket</label>
+                        <select id="ticketCopies" name="ticket_copies">
+                            @foreach ([1 => '1 exemplaire', 2 => '2 exemplaires (client + caisse)', 3 => '3 exemplaires'] as $v => $l)
+                                <option value="{{ $v }}" @selected((int) old('ticket_copies', $tdp->ticket_copies ?? 1) === $v)>{{ $l }}</option>
+                            @endforeach
+                        </select>
+                    </div>
                     <label class="ticket-check">
                         <input type="checkbox" name="ticket_tiroir" value="1" @checked(old('ticket_tiroir', $tdp->ticket_tiroir))>
                         Ouvrir le tiroir-caisse à chaque ticket
