@@ -29,17 +29,24 @@
     </form>
     <div class="table-wrap">
         <table>
-            <thead><tr><th>PDV</th><th>Responsable</th><th>Téléphone</th><th></th></tr></thead>
+            <thead><tr><th>PDV</th><th>Responsable</th><th>Téléphone</th><th>Commercial</th><th></th></tr></thead>
             <tbody>
             @forelse ($pdvs as $p)
                 <tr>
                     <td><strong>{{ fpdv($p->numero) }}</strong>@if ($p->notes)<span class="cell-sub">{{ $p->notes }}</span>@endif</td>
                     <td>{{ $p->responsable ?: '—' }}</td>
                     <td>{{ $p->telephone ?: '—' }}</td>
+                    <td>
+                        @if ($p->commercial)
+                            <a class="btn-link" href="{{ route('admin.portefeuilles', ['ouvert' => $p->commercial_id]) }}">{{ $p->commercial->nom }}</a>
+                        @else
+                            <span class="hint" style="margin:0">—</span>
+                        @endif
+                    </td>
                     <td class="cell-actions"><a class="btn-link" href="{{ route('admin.pdvs', ['edit' => $p->numero, 'q' => $q]) }}">Modifier</a></td>
                 </tr>
             @empty
-                <tr><td colspan="4" class="empty-cell">Aucun PDV.</td></tr>
+                <tr><td colspan="5" class="empty-cell">Aucun PDV.</td></tr>
             @endforelse
             </tbody>
         </table>

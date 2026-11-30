@@ -2559,3 +2559,54 @@ button.btn-link, a.btn-link { font: inherit; }
 .ticket-help { margin-top: 18px; max-width: 720px; padding: 12px 14px; border-radius: 8px; background: var(--surface-subtle, #f6f6f6); font-size: 13px; }
 .ticket-help ul { margin: 6px 0 0; padding-left: 18px; }
 .ticket-help li { margin-bottom: 4px; }
+
+/* ==================== Paramètres → Portefeuilles ==================== */
+.pf-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 4px 0 14px; }
+.pf-stat { padding: 10px 14px; border: 1px solid var(--border, #e5e5e5); border-radius: 10px; background: var(--surface-subtle, #f7f7f7); }
+.pf-stat span { display: block; font-size: 12px; color: #6b6b6b; }
+.pf-stat strong { font-size: 22px; color: var(--ink, #000); font-variant-numeric: tabular-nums; }
+.pf-stat-warn { border-color: var(--warning, #b26a00); background: var(--warning-soft, #fff4e0); }
+.pf-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; }
+.pf-card { padding: 14px; border: 1px solid var(--border, #e5e5e5); border-radius: 10px; background: #ffffff; }
+.pf-card h3 { margin: 0 0 10px; font-size: 15px; color: var(--ink, #000); }
+.pf-preview { margin-top: 12px; padding: 14px; border: 2px solid var(--primary, #ff7900); border-radius: 10px; background: #fffaf4; }
+.pf-preview-head { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+.pf-preview-head strong { display: block; font-size: 15px; color: var(--ink, #000); }
+.pf-preview select { min-width: 220px; max-width: 100%; }
+.pf-ok { color: var(--ok, #1a7f37); font-weight: 700; }
+.pf-new { color: var(--info, #1d4ed8); font-weight: 700; }
+.pf-warn { color: var(--danger, #c62828); font-weight: 800; }
+.pf-alert { margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--danger-soft, #fdecea); color: var(--danger, #c62828); font-size: 13px; }
+.pf-alert ul { margin: 4px 0 0; padding-left: 18px; max-height: 140px; overflow: auto; }
+.pf-list { display: flex; flex-direction: column; gap: 8px; }
+.pf-item { border: 1px solid var(--border, #e5e5e5); border-radius: 10px; background: #ffffff; }
+.pf-item > summary {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 12px 14px; cursor: pointer; list-style: none;
+}
+.pf-item > summary::-webkit-details-marker { display: none; }
+.pf-item > summary::before { content: '▸'; color: var(--primary, #ff7900); font-weight: 800; transition: transform .15s; }
+.pf-item[open] > summary::before { transform: rotate(90deg); }
+.pf-name { font-size: 15px; font-weight: 800; color: var(--ink, #000); }
+.pf-num { font-size: 12.5px; color: #6b6b6b; font-variant-numeric: tabular-nums; }
+.pf-count { margin-left: auto; padding: 3px 10px; border-radius: 999px; background: var(--surface-subtle, #f2f2f2); font-size: 12.5px; font-weight: 800; color: var(--ink, #000); }
+.pf-inactive { opacity: .6; }
+.pf-orphans { border-style: dashed; border-color: var(--warning, #b26a00); }
+.pf-body { padding: 0 14px 14px; border-top: 1px solid var(--border, #eee); }
+.pf-body-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; padding-top: 10px; }
+.pf-attach { display: flex; gap: 6px; }
+.pf-attach input { width: 170px; height: 34px; }
+.pf-pdvs { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin-top: 10px; }
+.pf-pdv { display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 8px; border: 1px solid var(--border, #e5e5e5); border-radius: 8px; background: var(--surface-subtle, #fafafa); }
+.pf-pdv strong { display: block; font-size: 13.5px; color: var(--ink, #000); font-variant-numeric: tabular-nums; }
+.pf-pdv span { display: block; font-size: 11.5px; color: #6b6b6b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 140px; }
+.pf-remove { width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: #9a9a9a; font-size: 18px; line-height: 1; cursor: pointer; }
+.pf-remove:hover { background: var(--danger-soft, #fdecea); color: var(--danger, #c62828); }
+@media screen and (max-width: 720px) {
+  .pf-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+  .pf-stat { padding: 8px; }
+  .pf-stat strong { font-size: 17px; }
+  .pf-grid { grid-template-columns: 1fr; }
+  .pf-attach { width: 100%; }
+  .pf-attach input { flex: 1; width: auto; }
+  .pf-pdvs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

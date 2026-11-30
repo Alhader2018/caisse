@@ -3,6 +3,7 @@
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Admin\AuditController;
 use App\Http\Controllers\Admin\PdvController;
+use App\Http\Controllers\Admin\PortefeuilleController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AuthController;
@@ -96,12 +97,22 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::put('/utilisateurs/{user}', [UserController::class, 'update'])->name('users.update');
 
         Route::get('/journal-audit', [AuditController::class, 'index'])->name('audit');
+
+        // Mise à jour portefeuille par import (réservée à l'administrateur)
+        Route::post('/portefeuilles/import/apercu', [PortefeuilleController::class, 'preview'])->name('portefeuilles.preview');
+        Route::post('/portefeuilles/import/appliquer', [PortefeuilleController::class, 'apply'])->name('portefeuilles.apply');
     });
 
     Route::middleware('role:admin,tete_de_pont')->prefix('admin')->name('admin.')->group(function () {
         Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');
         Route::post('/pdvs', [PdvController::class, 'store'])->name('pdvs.store');
         Route::post('/pdvs/import', [PdvController::class, 'import'])->name('pdvs.import');
+
+        // Portefeuilles : PDV suivis par chaque commercial
+        Route::get('/portefeuilles', [PortefeuilleController::class, 'index'])->name('portefeuilles');
+        Route::post('/portefeuilles/commerciaux', [PortefeuilleController::class, 'storeCommercial'])->name('portefeuilles.commercial');
+        Route::post('/portefeuilles/commerciaux/{commercial}/pdv', [PortefeuilleController::class, 'attach'])->name('portefeuilles.attach');
+        Route::post('/portefeuilles/pdv/{pdv}/retirer', [PortefeuilleController::class, 'detach'])->name('portefeuilles.detach');
 
         Route::get('/ticket', [TicketController::class, 'settings'])->name('ticket');
         Route::put('/ticket', [TicketController::class, 'updateSettings'])->name('ticket.update');

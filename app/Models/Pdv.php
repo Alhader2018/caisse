@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Pdv extends Model
 {
@@ -14,10 +15,15 @@ class Pdv extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['numero', 'responsable', 'telephone', 'notes', 'actif'];
+    protected $fillable = ['numero', 'responsable', 'telephone', 'commercial_id', 'notes', 'actif'];
 
     protected function casts(): array
     {
         return ['actif' => 'boolean'];
+    }
+
+    public function commercial(): BelongsTo
+    {
+        return $this->belongsTo(Commercial::class, 'commercial_id');
     }
 }

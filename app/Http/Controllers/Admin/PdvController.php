@@ -14,7 +14,7 @@ class PdvController extends Controller
     public function index(Request $request)
     {
         $q = trim((string) $request->query('q', ''));
-        $query = Pdv::orderBy('numero');
+        $query = Pdv::with('commercial')->orderBy('numero');
         if ($q !== '') {
             $digits = Caisse::digits($q, 20);
             $query->where(function ($w) use ($q, $digits) {
