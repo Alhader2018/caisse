@@ -118,7 +118,8 @@ class SmsRelaisTest extends TestCase
     public function test_ping_transmet_les_reglages_geres_par_la_caisse(): void
     {
         $this->ping($this->jeton1)->assertOk()->assertExactJson([
-            'ok' => true, 'appareil' => 'Tecno Awa', 'tete_de_pont' => 'Principale', 'expediteurs' => ['OrangeMoney', '70000000'],
+            // Expéditeurs ajoutés à la main + numéros des têtes de pont (pas encore de PDV ni de commercial)
+            'ok' => true, 'appareil' => 'Tecno Awa', 'tete_de_pont' => 'Principale', 'expediteurs' => ['OrangeMoney', '70000000', '70000001', '70000002'],
         ]);
         $this->ping(self::JETON_GLOBAL)->assertOk()->assertExactJson(['ok' => true]);
         $this->ping('faux')->assertStatus(401);
@@ -262,7 +263,8 @@ class SmsRelaisTest extends TestCase
         $this->assertSame(url('/api/sms-relais'), $config['url']);
         $this->assertSame('Nokia caisse', $config['appareil']);
         $this->assertSame('Principale', $config['tete_de_pont']);
-        $this->assertSame(['OrangeMoney', 'Wave'], $config['expediteurs']);
+        // Expéditeurs saisis (dédoublonnés) + numéros connus de la caisse (ici les têtes de pont)
+        $this->assertSame(['OrangeMoney', 'Wave', '70000001', '70000002'], $config['expediteurs']);
         $this->assertSame(64, strlen($config['jeton']));
         // Le jeton n'est stocké nulle part en clair
         $this->assertStringNotContainsString($config['jeton'], json_encode(session()->all()));
@@ -382,33 +384,45 @@ class SmsRelaisTest extends TestCase
         $this->assertSame([], $this->tel1->fresh()->ignoresEnAttente());
         $this->actingAs($tdp)->get(route('admin.relais'))->assertDontSee('Des SMS sont ignorés par le filtre');
 
-        // Téléphone sans filtre (tous autorisés) : « Autoriser » ne restreint pas la liste
-        $this->tel1->update(['expediteurs' => null]);
+        // Téléphone « tous les SMS » : « Autoriser » ne crée pas de filtre
+        $this->tel1->update(['expediteurs' => null, 'tous_les_sms' => true]);
         $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel1), ['expediteur' => 'Wave']);
         $this->assertNull($this->tel1->fresh()->expediteurs);
+        $this->ping($this->jeton1)->assertJson(['expediteurs' => []]);
 
         // Une tête de pont ne peut pas autoriser sur le téléphone d'une autre
         $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel2), ['expediteur' => 'X'])->assertNotFound();
     }
 
-    public function test_par_defaut_tous_les_sms_sont_transmis(): void
+    public function test_par_defaut_numeros_pdv_commerciaux_et_tetes_de_pont_acceptes(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        \App\Models\Pdv::create(['numero' => '76000001', 'telephone' => '+223 66 11 22 33', 'actif' => true]);
+        \App\Models\Commercial::create(['nom' => 'Awa', 'numero' => '71000001', 'telephone' => '']);
 
-        // Formulaire d'ajout : aucun filtre proposé, même si un autre téléphone en a un
-        $html = $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('laisser vide pour transmettre tous les SMS')->getContent();
-        $this->assertMatchesRegularExpression('#<textarea id="relaisExp"[^>]*></textarea>#', $html);
+        $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('PDV, commerciaux et têtes de pont')->assertSee('(5 numéros');
 
-        // Téléphone ajouté sans filtre : le signal de vie lui envoie une liste vide (= tout transmettre)
-        $config = $this->fichierConfig($this->actingAs($tdp)->post(route('admin.relais.store'), ['nom' => 'Nouveau', 'expediteurs' => '']));
-        $this->assertSame([], $config['expediteurs']);
+        // Téléphone ajouté sans autre expéditeur : il accepte les numéros connus de la caisse
+        $config = $this->fichierConfig($this->actingAs($tdp)->post(route('admin.relais.store'), ['nom' => 'Nouveau', 'expediteurs' => 'OrangeMoney']));
+        $attendus = ['OrangeMoney', '66112233', '70000001', '70000002', '71000001', '76000001'];
+        $this->assertSame($attendus, $config['expediteurs']);
+        $this->ping($config['jeton'])->assertJson(['expediteurs' => $attendus]);
+
+        // Un PDV ajouté ensuite est accepté au signal de vie suivant
+        \App\Models\Pdv::create(['numero' => '79999999', 'actif' => true]);
+        $this->assertContains('79999999', $this->ping($config['jeton'])->json('expediteurs'));
+
+        // Côté caisse, même règle que le téléphone : numéro connu (avec ou sans indicatif), nom ajouté, sinon refusé
+        $nouveau = RelaisTelephone::where('nom', 'Nouveau')->sole();
+        $this->assertTrue($nouveau->expediteurAutorise('+22376000001'));
+        $this->assertTrue($nouveau->expediteurAutorise('Orange Money'));
+        $this->assertFalse($nouveau->expediteurAutorise('+22355555555'));
+        $this->assertFalse($nouveau->expediteurAutorise('Promo'));
+
+        // « Transmettre tous les SMS » : liste vide envoyée au téléphone (= aucun filtre)
+        $this->actingAs($tdp)->put(route('admin.relais.update', $nouveau), ['nom' => 'Nouveau', 'expediteurs' => '', 'tous_les_sms' => '1']);
         $this->ping($config['jeton'])->assertJson(['expediteurs' => []]);
-
-        // La migration « tout transmettre » retire les filtres existants
-        $migration = require database_path('migrations/2026_12_01_000200_relais_sms_tout_transmettre.php');
-        $migration->up();
-        $this->assertNull($this->tel1->fresh()->expediteurs);
-        $this->ping($this->jeton1)->assertJson(['expediteurs' => []]);
+        $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('Tous les SMS');
     }
 
     public function test_droits_sur_les_telephones(): void

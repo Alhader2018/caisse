@@ -13,25 +13,75 @@ class RelaisTelephone extends Model
 {
     protected $table = 'relais_telephones';
 
-    protected $fillable = ['tete_de_pont_id', 'nom', 'expediteurs'];
+    protected $fillable = ['tete_de_pont_id', 'nom', 'expediteurs', 'tous_les_sms'];
 
     protected $hidden = ['jeton_hash'];
 
     protected function casts(): array
     {
-        return ['dernier_contact_le' => 'datetime', 'expediteurs_ignores' => 'array'];
+        return ['dernier_contact_le' => 'datetime', 'expediteurs_ignores' => 'array', 'tous_les_sms' => 'boolean'];
+    }
+
+    /**
+     * Numéros acceptés par défaut par tous les téléphones relais : PDV (numéro et téléphone), commerciaux
+     * (numéro et téléphone) et têtes de pont. Toujours à jour : un PDV ajouté est accepté au signal de vie suivant.
+     *
+     * @return list<string> numéros à 8 chiffres
+     */
+    public static function numerosConnus(): array
+    {
+        return array_map('strval', array_keys(self::indexNumerosConnus()));
+    }
+
+    /** @return array<string, true> index des numéros connus (8 derniers chiffres), calculé une fois par requête */
+    private static function indexNumerosConnus(): array
+    {
+        $attributs = request()->attributes;
+        if (!$attributs->has('relais_numeros_connus')) {
+            $bruts = Pdv::query()->pluck('numero')
+                ->merge(Pdv::query()->where('telephone', '!=', '')->pluck('telephone'))
+                ->merge(Commercial::query()->pluck('numero'))
+                ->merge(Commercial::query()->pluck('telephone'))
+                ->merge(TeteDePont::query()->pluck('numero'));
+            $numeros = [];
+            foreach ($bruts as $n) {
+                $chiffres = preg_replace('/\D/', '', (string) $n);
+                if (strlen($chiffres) >= 8) {
+                    $numeros[substr($chiffres, -8)] = true; // « +223 76 00 00 01 » → « 76000001 »
+                }
+            }
+            ksort($numeros, SORT_STRING);
+            $attributs->set('relais_numeros_connus', $numeros);
+        }
+        return $attributs->get('relais_numeros_connus');
+    }
+
+    /**
+     * Liste envoyée au téléphone : vide = tous les SMS (case « Transmettre tous les SMS ») ; sinon les numéros
+     * connus de la caisse + les expéditeurs ajoutés à la main (nom de l'opérateur, autre numéro…).
+     *
+     * @return list<string>
+     */
+    public function listeEffective(): array
+    {
+        if ($this->tous_les_sms) {
+            return [];
+        }
+        return array_values(array_unique(array_merge($this->listeExpediteurs(), self::numerosConnus())));
     }
 
     /** Même règle que l'application : noms comparés sans casse ni espaces, numéro reçu = numéro autorisé avec indicatif. */
     public function expediteurAutorise(string $expediteur): bool
     {
-        $liste = $this->listeExpediteurs();
-        if ($liste === []) {
+        if ($this->tous_les_sms) {
+            return true;
+        }
+        $chiffresRecus = preg_replace('/\D/', '', $expediteur);
+        if (strlen($chiffresRecus) >= 8 && isset(self::indexNumerosConnus()[substr($chiffresRecus, -8)])) {
             return true;
         }
         $cle = fn (string $s) => preg_replace('/[^\p{L}\p{N}]/u', '', mb_strtolower($s));
-        $chiffresRecus = preg_replace('/\D/', '', $expediteur);
-        foreach ($liste as $autorise) {
+        foreach ($this->listeExpediteurs() as $autorise) {
             if ($cle($autorise) !== '' && $cle($autorise) === $cle($expediteur)) {
                 return true;
             }
@@ -97,7 +147,7 @@ class RelaisTelephone extends Model
             'jeton' => $jeton,
             'appareil' => $this->nom,
             'tete_de_pont' => $this->teteDePont?->nom,
-            'expediteurs' => $this->listeExpediteurs(),
+            'expediteurs' => $this->listeEffective(),
         ];
     }
 }

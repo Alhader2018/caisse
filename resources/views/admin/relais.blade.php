@@ -83,11 +83,18 @@
                 <input id="relaisNom" name="nom" type="text" required maxlength="100" placeholder="Ex. Tecno de Awa" value="{{ old('nom', $editing?->nom) }}">
             </div>
             <div class="field">
-                <label for="relaisExp">Filtre d'expéditeurs (facultatif) — laisser vide pour transmettre tous les SMS</label>
-                <textarea id="relaisExp" name="expediteurs" rows="2" maxlength="1000" placeholder="Vide = tous les SMS (recommandé)">{{ old('expediteurs', $editing ? $editing->expediteurs : $expediteursParDefaut) }}</textarea>
+                <label for="relaisExp">Autres expéditeurs à accepter (un par ligne)</label>
+                <textarea id="relaisExp" name="expediteurs" rows="2" maxlength="1000" placeholder="Ex. OrangeMoney (nom de l'opérateur Mobile Money)">{{ old('expediteurs', $editing ? $editing->expediteurs : $expediteursParDefaut) }}</textarea>
             </div>
         </div>
-        <p class="hint" style="margin:4px 0 8px">Recommandé : laisser vide. Tous les SMS reçus par ce téléphone arrivent dans la caisse et l'agent ignore ceux qui ne concernent pas les opérations. Remplir ce champ seulement pour ne transmettre que certains expéditeurs (un par ligne).</p>
+        <p class="hint" style="margin:4px 0 8px">
+            Acceptés automatiquement : les numéros de tous les <strong>PDV, commerciaux et têtes de pont</strong> enregistrés dans la caisse
+            ({{ number_format($nbNumerosConnus, 0, ',', ' ') }} numéros, mis à jour tout seuls).
+            Ajoutez ici le <strong>nom de l'opérateur Mobile Money</strong> (ex. OrangeMoney) et tout autre numéro à accepter.
+            Un expéditeur nommé non accepté est signalé ci-dessous avec un bouton « Autoriser ».
+        </p>
+        <input type="hidden" name="tous_les_sms" value="0">
+        <label class="checkbox-row" style="margin-bottom:8px"><input type="checkbox" name="tous_les_sms" value="1" @checked(old('tous_les_sms', $editing?->tous_les_sms))> Transmettre <strong>tous</strong> les SMS reçus par ce téléphone (aucun filtre, y compris les SMS personnels)</label>
         <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-sm">{{ $editing ? 'Enregistrer' : 'Ajouter et télécharger le fichier' }}</button>
             @if ($editing)<a class="btn btn-sm" href="{{ route('admin.relais') }}">Annuler</a>@endif
@@ -102,7 +109,11 @@
                 <tr>
                     <td><strong>{{ $t->nom }}</strong><span class="cell-sub">Ajouté le {{ $t->created_at?->format('d/m/Y') }}</span></td>
                     <td>
-                        {{ $t->listeExpediteurs() ? implode(', ', $t->listeExpediteurs()) : 'Tous les SMS' }}
+                        @if ($t->tous_les_sms)
+                            <strong>Tous les SMS</strong> (aucun filtre)
+                        @else
+                            Numéros PDV, commerciaux et têtes de pont{{ $t->listeExpediteurs() ? ' + ' . implode(', ', $t->listeExpediteurs()) : '' }}
+                        @endif
                         @foreach ($t->ignoresEnAttente() as $ig)
                             <form method="post" action="{{ route('admin.relais.autoriser', $t) }}" class="no-print"
                                   style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px;padding:6px 8px;border-radius:6px;background:var(--danger-soft);color:var(--danger)">

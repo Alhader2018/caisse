@@ -33,8 +33,9 @@ class RelaisController extends Controller
             'telephones' => $telephones,
             'editing' => $editing,
             'nouveau' => $nouveau,
-            // Par défaut, aucun filtre : tous les SMS du téléphone sont transmis (l'agent ignore ceux qui ne le concernent pas)
+            // Expéditeurs proposés en plus des numéros connus (PDV, commerciaux, têtes de pont), ex. le nom de l'opérateur
             'expediteursParDefaut' => implode("\n", RelaisTelephone::normaliserExpediteurs((string) config('services.sms_relais.expediteurs'))),
+            'nbNumerosConnus' => count(RelaisTelephone::numerosConnus()),
             'apkUrl' => is_file($apk) ? asset('telechargements/RelaisSMS.apk') . '?v=' . filemtime($apk) : null,
         ]);
     }
@@ -119,7 +120,11 @@ class RelaisController extends Controller
             'nom.required' => 'Donnez un nom au téléphone (ex. « Tecno de Awa »).',
         ]);
         $liste = RelaisTelephone::normaliserExpediteurs((string) ($data['expediteurs'] ?? ''));
-        return ['nom' => trim($data['nom']), 'expediteurs' => $liste ? implode("\n", $liste) : null];
+        return [
+            'nom' => trim($data['nom']),
+            'expediteurs' => $liste ? implode("\n", $liste) : null,
+            'tous_les_sms' => $request->boolean('tous_les_sms'),
+        ];
     }
 
     private function donneesFichier(RelaisTelephone $telephone, string $jeton, bool $remplace): array

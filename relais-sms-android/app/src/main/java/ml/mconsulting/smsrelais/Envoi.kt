@@ -200,8 +200,9 @@ object Envoi {
             val code = connexion.responseCode
             reglages.dernierContact = System.currentTimeMillis()
             val flux = if (code < 400) connexion.inputStream else connexion.errorStream
-            // Réponse courte attendue : lecture limitée à 64 Ko
-            val corpsReponse = flux?.use { String(it.readBytes().take(65536).toByteArray(), Charsets.UTF_8) } ?: ""
+            // Le signal de vie renvoie la liste des numéros acceptés (PDV, commerciaux, têtes de pont : plusieurs
+            // milliers) : lecture limitée à 2 Mo
+            val corpsReponse = flux?.use { lireAuPlus(it, 2 * 1024 * 1024) } ?: ""
             Pair(code, corpsReponse)
         } catch (e: Exception) {
             Log.w(TAG, "Caisse injoignable", e)
@@ -210,6 +211,17 @@ object Envoi {
         } finally {
             connexion?.disconnect()
         }
+    }
+
+    private fun lireAuPlus(flux: java.io.InputStream, max: Int): String {
+        val sortie = java.io.ByteArrayOutputStream()
+        val tampon = ByteArray(16 * 1024)
+        while (sortie.size() < max) {
+            val lu = flux.read(tampon, 0, minOf(tampon.size, max - sortie.size()))
+            if (lu < 0) break
+            sortie.write(tampon, 0, lu)
+        }
+        return String(sortie.toByteArray(), Charsets.UTF_8)
     }
 
     private fun planificateur(context: Context) =

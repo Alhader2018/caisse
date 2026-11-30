@@ -249,7 +249,13 @@ class MainActivity : Activity() {
                 (if (reglages.dernierCapteTransmis) " → transmis à la caisse" else " → IGNORÉ (expéditeur non autorisé)")
             lignes += "SMS captés : " + reglages.smsCaptes + " dont " + reglages.smsIgnores + " ignoré(s) par le filtre"
         }
-        lignes += "Expéditeurs autorisés : " + reglages.expediteursTexte.lines().filter { it.isNotBlank() }.joinToString(", ").ifEmpty { "tous" }
+        val acceptes = reglages.expediteursTexte.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        lignes += if (acceptes.isEmpty()) "Expéditeurs acceptés : tous les SMS" else {
+            // Liste envoyée par la caisse : numéros PDV, commerciaux, têtes de pont (+ noms comme OrangeMoney)
+            val noms = acceptes.filter { e -> e.any { it.isLetter() } }
+            "Expéditeurs acceptés : " + (acceptes.size - noms.size) + " numéro(s)" +
+                (if (noms.isNotEmpty()) " + " + noms.take(5).joinToString(", ") else "")
+        }
         val ignores = reglages.ignores()
         if (ignores.isNotEmpty()) {
             lignes += "⚠ Expéditeurs ignorés : " + ignores.take(6).joinToString(", ") { it.expediteur + " (" + it.nombre + ")" } +

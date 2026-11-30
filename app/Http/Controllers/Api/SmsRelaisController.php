@@ -100,7 +100,7 @@ class SmsRelaisController extends Controller
             'ok' => true,
             'appareil' => $telephone->nom,
             'tete_de_pont' => $telephone->teteDePont?->nom,
-            'expediteurs' => $telephone->listeExpediteurs(),
+            'expediteurs' => $telephone->listeEffective(), // vide = tous les SMS
         ]);
     }
 
