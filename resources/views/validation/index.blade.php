@@ -3,13 +3,14 @@
 @section('content')
 @use('App\Support\Caisse')
 <section class="tab-panel" data-tab-panel="validation">
-<div id="valLive">
+<div id="valLive" data-ticket-url="{{ session('ticket_url') }}">
     <div class="val-header val-header-compact">
         <div class="val-header-right no-print">
             <div class="val-balances-bar">
                 <span class="val-bal-chip">Espèces dispo : <strong>{{ $available ? fcfa($available['especes']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
                 <span class="val-bal-chip">UV dispo : <strong>{{ $available ? fcfa($available['uv']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
             </div>
+            <a class="val-ticket-chip {{ $ticketAuto ? 'on' : '' }}" href="{{ route('admin.ticket') }}" title="Changer dans Paramètres → Ticket de caisse">🖨 Ticket auto : {{ $ticketAuto ? 'activé' : 'désactivé' }}</a>
             <span id="valRefreshStatus" class="val-refresh-status" aria-live="polite"></span>
             <a class="btn btn-sm" data-val-refresh href="{{ route('validation', ['filtre' => $filter]) }}">Actualiser</a>
         </div>
@@ -39,54 +40,60 @@
         <div class="val-pending-total">Total en attente : <strong>{{ fcfa($pendingTotal) }}</strong></div>
     </div>
 
-    <div class="table-wrap val-table-wrap">
-        <table class="val-table">
-            <thead>
-            <tr>
-                <th>Numéro</th>
-                <th class="num">Montant</th>
-                <th>Type opération</th>
-                <th class="no-print" style="text-align:right">Action</th>
-            </tr>
-            </thead>
-            <tbody>
-            @forelse ($list as $i => $op)
-                @php
-                    $sub = array_filter([$op->heure ?: '—', $op->pdv?->responsable, $op->createdBy ? 'Saisi par ' . $op->createdBy->nom : null]);
-                    $meta = Caisse::OP_STATUTS[$op->statut] ?? ['label' => $op->statut, 'badge' => 'muted'];
-                @endphp
-                <tr class="{{ $op->statut === 'en_attente' ? 'val-row-pending' : '' }}">
-                    <td>
+    <div class="vcards" data-pending-ids="{{ $list->where('statut', 'en_attente')->pluck('id')->implode(',') }}" data-pending-count="{{ $counts['en_attente'] }}">
+        @forelse ($list as $i => $op)
+            @php
+                $meta = Caisse::OP_STATUTS[$op->statut] ?? ['label' => $op->statut, 'badge' => 'muted'];
+                $pending = $op->statut === 'en_attente';
+                $warn = $warnings[$op->id] ?? null;
+                $sub = array_filter([
+                    $op->createdBy ? 'Saisi par ' . $op->createdBy->nom : null,
+                    $op->reference_op ? 'Réf. ' . $op->reference_op : null,
+                    $op->commentaire,
+                ]);
+            @endphp
+            <article class="vcard vcard-{{ $op->statut }} {{ $warn ? 'vcard-warn' : '' }}" data-op-id="{{ $op->id }}">
+                <div class="vcard-main">
+                    <div class="vcard-top">
                         <span class="val-order-num">#{{ $i + 1 }}</span>
+                        <span class="vcard-time">{{ $op->heure ?: '—' }}</span>
+                        <span class="vcard-type">{{ $op->shortLabel() }}</span>
+                        <span class="badge badge-{{ Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span>
+                    </div>
+                    <div class="vcard-target">
                         <span class="val-pdv-number">{{ $op->target() }}</span>
-                        <span class="cell-sub">{{ implode(' · ', $sub) }}</span>
-                    </td>
-                    <td class="num"><span class="val-amount">{{ fcfa($op->montant) }}</span></td>
-                    <td>
-                        <div class="val-op-title">{{ $op->shortLabel() }}</div>
-                        <span class="badge badge-{{ Caisse::reglementBadge($op->type_op, $op->reglement) }}" style="margin-top:3px">{{ $op->reglementLabel() }}</span>
-                        @if ($op->commentaire)<span class="cell-sub">{{ $op->commentaire }}</span>@endif
-                        @if ($op->motif_annulation)<span class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</span>@endif
-                    </td>
-                    <td class="no-print">
-                        @if ($op->statut === 'en_attente' && $session)
-                            <div class="val-actions">
-                                <form class="inline-form" data-val-action method="post" action="{{ route('operations.validate', $op) }}">@csrf<button type="submit" class="btn-val-ok">Validé</button></form>
-                                <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}">Annuler</button>
-                            </div>
-                        @else
-                            <div style="text-align:right">
-                                <span class="badge badge-{{ $meta['badge'] }}">{{ $meta['label'] }}</span>
-                                @if ($op->validatedBy)<span class="cell-sub">{{ $op->validatedBy->nom }}</span>@endif
-                            </div>
+                        @if ($op->pdv?->responsable)<span class="vcard-resp">{{ $op->pdv->responsable }}</span>@endif
+                    </div>
+                    @if ($sub)<div class="cell-sub">{{ implode(' · ', $sub) }}</div>@endif
+                    @if ($op->motif_annulation)<div class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</div>@endif
+                    @if ($pending && $warn)<div class="vcard-alert">⚠ {{ $warn }}</div>@endif
+                </div>
+
+                <div class="vcard-amount"><span class="val-amount">{{ fcfa($op->montant) }}</span></div>
+
+                <div class="vcard-actions no-print">
+                    @if ($pending && $session)
+                        <form class="inline-form" data-val-action data-validate method="post" action="{{ route('operations.validate', $op) }}">@csrf
+                            <button type="submit" class="btn-val-ok btn-val-big">✓ Valider</button>
+                        </form>
+                        <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}">Annuler</button>
+                    @else
+                        <div class="vcard-status">
+                            <span class="badge badge-{{ $meta['badge'] }}">{{ $meta['label'] }}</span>
+                            @if ($op->validatedBy)<span class="cell-sub">{{ $op->validatedBy->nom }}@if ($op->validated_at) · {{ $op->validated_at->format('H:i') }}@endif</span>@endif
+                        </div>
+                        @if ($op->statut === 'validee')
+                            <a class="btn btn-sm vcard-ticket" data-ticket href="{{ route('operations.ticket', $op) }}" target="_blank" rel="noopener" title="Imprimer le ticket 80 mm">🖨 Ticket</a>
                         @endif
-                    </td>
-                </tr>
-            @empty
-                <tr><td colspan="4" class="empty-cell">{{ $filter === 'en_attente' ? 'Aucune opération en attente de validation.' : 'Aucune opération dans cette catégorie.' }}</td></tr>
-            @endforelse
-            </tbody>
-        </table>
+                    @endif
+                </div>
+            </article>
+        @empty
+            <div class="vcards-empty">
+                <strong>{{ $filter === 'en_attente' ? 'Rien à valider pour le moment ✓' : 'Aucune opération dans cette catégorie.' }}</strong>
+                @if ($filter === 'en_attente')<span class="hint" style="margin:0">Les nouvelles saisies apparaissent ici automatiquement.</span>@endif
+            </div>
+        @endforelse
     </div>
 </div>
 </section>
@@ -120,5 +127,5 @@
 @endsection
 
 @push('scripts')
-<script src="{{ asset('js/validation.js') }}?v=2" defer></script>
+<script src="{{ asset('js/validation.js') }}?v=4" defer></script>
 @endpush

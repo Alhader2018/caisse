@@ -18,6 +18,72 @@
   var lastOk = 0;
 
   function toast(msg, type) { if (window.showToast) window.showToast(msg, type); }
+
+  /* ---------- Ticket POS 80 mm : impression via un cadre invisible (pas de nouvel onglet) ---------- */
+  function printTicket(href) {
+    if (!href) return;
+    var old = document.getElementById('ticketFrame');
+    if (old) old.remove();
+    var f = document.createElement('iframe');
+    f.id = 'ticketFrame';
+    f.setAttribute('aria-hidden', 'true');
+    f.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0;visibility:hidden';
+    f.onload = function () {
+      try {
+        f.contentWindow.focus();
+        f.contentWindow.print();
+      } catch (e) {
+        window.open(href + (href.indexOf('?') < 0 ? '?' : '&') + 'auto=1', '_blank');
+      }
+    };
+    f.src = href;
+    document.body.appendChild(f);
+  }
+
+  /* ---------- Nouvelles opérations à valider : surbrillance, compteur dans l'onglet, bip ---------- */
+  var baseTitle = document.title.replace(/^\(\d+\)\s*/, '');
+  var knownIds = null;
+  var newUntil = {};
+  function beep() {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      var ctx = beep.ctx || (beep.ctx = new Ctx());
+      [0, 0.18].forEach(function (t) {
+        var o = ctx.createOscillator(), g = ctx.createGain();
+        o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, ctx.currentTime + t);
+        g.gain.exponentialRampToValueAtTime(0.25, ctx.currentTime + t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t + 0.14);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(ctx.currentTime + t); o.stop(ctx.currentTime + t + 0.15);
+      });
+    } catch (e) { /* son indisponible */ }
+  }
+  function trackPending(announce) {
+    var list = live.querySelector('.vcards');
+    if (!list) return;
+    var count = parseInt(list.dataset.pendingCount || '0', 10) || 0;
+    document.title = (count > 0 ? '(' + count + ') ' : '') + baseTitle;
+    var ids = (list.dataset.pendingIds || '').split(',').filter(Boolean);
+    var now = Date.now();
+    if (knownIds && announce) {
+      var fresh = ids.filter(function (id) { return knownIds.indexOf(id) < 0; });
+      fresh.forEach(function (id) { newUntil[id] = now + 10000; });
+      if (fresh.length) {
+        toast(fresh.length === 1 ? 'Nouvelle opération à valider.' : fresh.length + ' nouvelles opérations à valider.');
+        beep();
+      }
+    }
+    // Surbrillance maintenue 10 s, même si une actualisation remplace la liste entre-temps
+    Object.keys(newUntil).forEach(function (id) {
+      if (newUntil[id] < now) { delete newUntil[id]; return; }
+      var card = live.querySelector('.vcard[data-op-id="' + id + '"]');
+      if (card) card.classList.add('vcard-new');
+    });
+    // On cumule : une opération déjà vue ne sera plus annoncée, même si on change de filtre
+    knownIds = (knownIds || []).concat(ids.filter(function (id) { return (knownIds || []).indexOf(id) < 0; }));
+  }
   function hhmmss(d) { return d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit', second: '2-digit' }); }
   function setStatus(text, isError) {
     var el = document.getElementById('valRefreshStatus');
@@ -71,6 +137,7 @@
       .then(function (html) {
         if (html === null) return;
         if (!swap(html)) { location.reload(); return; }
+        trackPending(true);
         lastOk = Date.now();
         setStatus('Actualisé à ' + hhmmss(new Date()));
       })
@@ -88,7 +155,10 @@
     if (acting) return;
     acting = true;
     var label = button ? button.textContent : '';
-    if (button) { button.disabled = true; button.textContent = '…'; }
+    var isValidate = form.hasAttribute('data-validate');
+    var card = form.closest('.vcard');
+    if (button) { button.disabled = true; button.textContent = isValidate ? 'Validation…' : '…'; }
+    if (card) card.classList.add('is-busy');
 
     var data = new FormData(form);
     data.set('_token', csrf());
@@ -105,6 +175,8 @@
         if (j.ok) {
           toast(j.message || 'Enregistré.');
           if (dlg.open) dlg.close();
+          if (card) card.classList.add('is-done');
+          if (j.ticket_url) printTicket(j.ticket_url);
         } else if (j.error) {
           // Message métier (opération déjà traitée, session close…) ou page expirée
           toast(j.error, 'error');
@@ -120,6 +192,7 @@
       .catch(function () {
         toast("Connexion perdue : l'action n'a peut-être pas été enregistrée. La liste va être vérifiée.", 'error');
         if (button) { button.disabled = false; button.textContent = label; }
+        if (card) card.classList.remove('is-busy');
         return refresh();
       })
       .then(function () { acting = false; });
@@ -141,6 +214,12 @@
       url = a.href;
       if (a.hasAttribute('data-val-filter')) history.replaceState(null, '', url);
       refresh();
+      return;
+    }
+    var t = e.target.closest('a[data-ticket]');
+    if (t) {
+      e.preventDefault();
+      printTicket(t.href);
       return;
     }
     var b = e.target.closest('[data-cancel]');
@@ -178,4 +257,7 @@
 
   lastOk = Date.now();
   setStatus('Actualisation auto · 15 s');
+  trackPending(false);
+  // Validation faite sans JavaScript (formulaire classique) : ticket transmis par la redirection
+  if (live.dataset.ticketUrl) printTicket(live.dataset.ticketUrl);
 })();

@@ -9,11 +9,11 @@ class TeteDePont extends Model
 {
     protected $table = 'tetes_de_pont';
 
-    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif'];
+    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif', 'ticket_auto', 'ticket_pied'];
 
     protected function casts(): array
     {
-        return ['actif' => 'boolean'];
+        return ['actif' => 'boolean', 'ticket_auto' => 'boolean'];
     }
 
     public function sessions(): HasMany

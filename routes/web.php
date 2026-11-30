@@ -16,6 +16,7 @@ use App\Http\Controllers\RapprochementController;
 use App\Http\Controllers\ReclamationController;
 use App\Http\Controllers\SaisieController;
 use App\Http\Controllers\SessionController;
+use App\Http\Controllers\TicketController;
 use App\Http\Controllers\ValidationController;
 use App\Support\Caisse;
 use Illuminate\Support\Facades\Route;
@@ -54,6 +55,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/validation', [ValidationController::class, 'index'])->name('validation');
         Route::post('/operations/{operation}/valider', [OperationController::class, 'validateOp'])->name('operations.validate');
         Route::post('/operations/{operation}/annuler', [OperationController::class, 'cancel'])->name('operations.cancel');
+        Route::get('/operations/{operation}/ticket', [TicketController::class, 'show'])->name('operations.ticket');
 
         Route::post('/sessions/ouvrir', [SessionController::class, 'open'])->name('sessions.open');
         Route::post('/sessions/{session}/cloturer', [SessionController::class, 'close'])->name('sessions.close');
@@ -100,5 +102,9 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');
         Route::post('/pdvs', [PdvController::class, 'store'])->name('pdvs.store');
         Route::post('/pdvs/import', [PdvController::class, 'import'])->name('pdvs.import');
+
+        Route::get('/ticket', [TicketController::class, 'settings'])->name('ticket');
+        Route::put('/ticket', [TicketController::class, 'updateSettings'])->name('ticket.update');
+        Route::get('/ticket/essai', [TicketController::class, 'test'])->name('ticket.test');
     });
 });

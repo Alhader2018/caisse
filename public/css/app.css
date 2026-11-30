@@ -2462,34 +2462,6 @@ button.btn-link, a.btn-link { font: inherit; }
   .val-header-compact .val-refresh-status { margin-left: 0; flex: 1; }
   .val-toolbar { gap: 8px; }
 
-  .val-table-wrap { overflow: visible; border: 0; }
-  .val-table, .val-table tbody { display: block; width: 100%; }
-  .val-table thead { display: none; }
-  .val-table tbody tr {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: "num amt" "type type" "act act";
-    gap: 4px 10px;
-    padding: 10px;
-    margin-bottom: 8px;
-    border: 1px solid var(--border, #e5e5e5);
-    border-radius: 10px;
-    background: #ffffff;
-  }
-  .val-table tbody tr.val-row-pending { border-left: 4px solid var(--primary); }
-  .val-table tbody td { display: block; padding: 0 !important; border: 0 !important; min-width: 0; }
-  .val-table tbody td:nth-child(1) { grid-area: num; }
-  .val-table tbody td:nth-child(2) { grid-area: amt; text-align: right; }
-  .val-table tbody td:nth-child(3) { grid-area: type; }
-  .val-table tbody td:nth-child(4) { grid-area: act; }
-  .val-table tbody td.empty-cell { grid-column: 1 / -1; text-align: center; }
-  .val-table tbody tr:has(td.empty-cell) { display: block; }
-  .val-pdv-number { font-size: 16px; }
-  .val-amount { font-size: 16.5px; }
-  .val-actions { flex-direction: row; gap: 8px; margin-top: 4px; }
-  .val-actions > * { flex: 1 1 0; }
-  .val-actions .inline-form .btn-val-ok { width: 100%; }
-  .btn-val-ok, .btn-val-cancel { min-height: 44px; width: 100%; min-width: 0; }
 
   /* Tableaux des autres pages : défilement horizontal propre */
   .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
@@ -2498,3 +2470,92 @@ button.btn-link, a.btn-link { font: inherit; }
   .op-tile { padding: 8px 6px; }
   .big-input { font-size: 22px !important; height: 52px; }
 }
+
+/* ==================== Opérations : cartes de validation ==================== */
+.val-ticket-chip {
+  padding: 5px 10px; border-radius: 8px; border: 1px dashed var(--border, #d4d4d4);
+  font-size: 12px; font-weight: 700; color: #6b6b6b; text-decoration: none; white-space: nowrap;
+}
+.val-ticket-chip.on { border-style: solid; border-color: var(--ok, #1a7f37); color: var(--ok, #1a7f37); background: var(--ok-soft, #e8f5ec); }
+
+.vcards { display: flex; flex-direction: column; gap: 10px; }
+.vcard {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 250px;
+  grid-template-areas: "main amount actions";
+  align-items: center;
+  gap: 8px 18px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border: 1px solid var(--border, #e5e5e5);
+  border-left: 5px solid #d4d4d4;
+  border-radius: 10px;
+  transition: opacity .25s, transform .25s, background .4s;
+}
+.vcard-en_attente { border-left-color: var(--primary, #ff7900); box-shadow: 0 1px 6px rgba(0, 0, 0, .05); }
+.vcard-validee { border-left-color: var(--ok, #1a7f37); }
+.vcard-annulee { border-left-color: var(--danger, #c62828); opacity: .8; }
+.vcard-warn { border-left-color: var(--danger, #c62828); }
+.vcard-main { grid-area: main; min-width: 0; }
+.vcard-amount { grid-area: amount; text-align: right; white-space: nowrap; }
+.vcard-amount .val-amount { font-size: 20px; font-weight: 800; color: var(--ink, #000); }
+.vcard-actions { grid-area: actions; display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.vcard-actions .inline-form { flex: 1 1 auto; display: flex; }
+.vcard-top { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-bottom: 3px; }
+.vcard-time { font-size: 12.5px; font-weight: 700; color: #6b6b6b; font-variant-numeric: tabular-nums; }
+.vcard-type { font-size: 14.5px; font-weight: 800; color: var(--ink, #000); }
+.vcard-target { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.vcard-target .val-pdv-number { font-size: 18px; font-weight: 800; letter-spacing: .02em; color: var(--ink, #000); }
+.vcard-resp { font-size: 14px; font-weight: 600; color: #3d3d3d; }
+.vcard-alert {
+  margin-top: 6px; padding: 5px 8px; border-radius: 6px;
+  background: var(--danger-soft, #fdecea); color: var(--danger, #c62828); font-size: 12.5px; font-weight: 700;
+}
+.vcard-status { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.vcard-ticket { white-space: nowrap; }
+.btn-val-big { width: 100%; min-height: 52px; font-size: 16px; font-weight: 800; }
+.vcard.is-busy { opacity: .65; pointer-events: none; }
+.vcard.is-done { opacity: .35; transform: scale(.985); }
+.vcard-new { animation: vcardNew 2.4s ease-out 1; }
+@keyframes vcardNew {
+  0%, 30% { background: #fff3e0; box-shadow: 0 0 0 3px var(--primary, #ff7900); }
+  100% { background: #ffffff; box-shadow: 0 1px 6px rgba(0, 0, 0, .05); }
+}
+.vcards-empty {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding: 34px 12px; border: 2px dashed var(--border, #e5e5e5); border-radius: 10px; text-align: center;
+}
+.vcards-empty strong { font-size: 16px; color: var(--ink, #000); }
+
+@media (max-width: 900px) {
+  .vcard {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "main amount" "actions actions";
+  }
+  .vcard-amount { align-self: start; }
+  .vcard-actions { justify-content: stretch; }
+  .vcard-actions .btn-val-cancel { flex: 0 0 34%; min-height: 52px; }
+  .vcard-status { flex-direction: row; align-items: center; gap: 8px; margin-right: auto; }
+}
+@media (max-width: 720px) {
+  .vcard { padding: 10px; gap: 6px 10px; }
+  .vcard-amount .val-amount { font-size: 17px; }
+  .vcard-target .val-pdv-number { font-size: 16.5px; }
+  .val-ticket-chip { font-size: 11px; padding: 4px 8px; }
+}
+@media print {
+  .vcard { break-inside: avoid; box-shadow: none; }
+}
+
+/* Paramètres → Ticket de caisse */
+.ticket-toggle {
+  display: flex; align-items: flex-start; gap: 12px; max-width: 720px;
+  padding: 14px 16px; border: 2px solid var(--border, #e5e5e5); border-radius: 10px; cursor: pointer; background: #ffffff;
+}
+.ticket-toggle:has(input:checked) { border-color: var(--ok, #1a7f37); background: var(--ok-soft, #e8f5ec); }
+.ticket-toggle input { width: 22px; height: 22px; margin-top: 2px; flex: 0 0 auto; accent-color: var(--ok, #1a7f37); }
+.ticket-toggle-text { display: flex; flex-direction: column; gap: 4px; }
+.ticket-toggle-text strong { font-size: 15px; color: var(--ink, #000); }
+.ticket-help { margin-top: 18px; max-width: 720px; padding: 12px 14px; border-radius: 8px; background: var(--surface-subtle, #f6f6f6); font-size: 13px; }
+.ticket-help ul { margin: 6px 0 0; padding-left: 18px; }
+.ticket-help li { margin-bottom: 4px; }

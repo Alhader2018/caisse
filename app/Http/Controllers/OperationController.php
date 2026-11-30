@@ -88,7 +88,14 @@ class OperationController extends Controller
     {
         $this->caisse->validateOperation($request->user(), $operation);
         $msg = 'Opération validée : ' . $operation->target() . ' · ' . Caisse::formatF($operation->montant) . '.';
-        return $request->expectsJson() ? response()->json(['ok' => true, 'message' => $msg]) : back()->with('success', $msg);
+
+        // Ticket POS 80 mm imprimé automatiquement si la tête de pont l'a activé dans les paramètres
+        $ticketUrl = $operation->teteDePont?->ticket_auto ? route('operations.ticket', [$operation, 'auto' => 1]) : null;
+
+        if ($request->expectsJson()) {
+            return response()->json(['ok' => true, 'message' => $msg, 'ticket_url' => $ticketUrl]);
+        }
+        return back()->with('success', $msg)->with('ticket_url', $ticketUrl);
     }
 
     public function cancel(Request $request, Operation $operation)

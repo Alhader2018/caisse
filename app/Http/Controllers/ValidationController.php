@@ -28,10 +28,29 @@ class ValidationController extends Controller
         $available = $session ? $caisse->available($session) : null;
         $todaySession = $tdp ? $caisse->sessionForDay($tdp->id, CaisseService::today()) : null;
 
+        // Alerte avant validation : l'opération ferait passer les espèces ou l'UV sous zéro
+        $warnings = [];
+        if ($available) {
+            foreach ($ops->where('statut', 'en_attente') as $op) {
+                [$dc, $du] = Caisse::deltas($op->type_op, $op->reglement, (int) $op->montant);
+                $w = [];
+                if ($dc < 0 && $available['especes'] + $dc < 0) {
+                    $w[] = 'Espèces insuffisantes (dispo ' . Caisse::formatF($available['especes']) . ')';
+                }
+                if ($du < 0 && $available['uv'] + $du < 0) {
+                    $w[] = 'UV insuffisant (dispo ' . Caisse::formatF($available['uv']) . ')';
+                }
+                if ($w) {
+                    $warnings[$op->id] = implode(' · ', $w);
+                }
+            }
+        }
+
         return view('validation.index', [
             'tdp' => $tdp, 'session' => $session, 'list' => $list, 'counts' => $counts, 'filter' => $filter,
             'pendingTotal' => $pendingTotal, 'available' => $available, 'todaySession' => $todaySession,
-            'motifs' => Caisse::MOTIFS_ANNULATION,
+            'motifs' => Caisse::MOTIFS_ANNULATION, 'warnings' => $warnings,
+            'ticketAuto' => (bool) $tdp?->ticket_auto,
         ]);
     }
 }

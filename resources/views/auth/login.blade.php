@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>Connexion · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=32">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=34">
 </head>
 <body>
 <section class="auth-screen">
