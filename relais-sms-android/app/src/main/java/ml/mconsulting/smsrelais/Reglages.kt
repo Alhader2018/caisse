@@ -46,7 +46,8 @@ class Reglages(context: Context) {
         val recu = expediteur.trim()
         val chiffresRecus = recu.filter { it.isDigit() }
         return liste.any { autorise ->
-            if (autorise.equals(recu, ignoreCase = true)) return@any true
+            // Nom : « Orange Money », « orange-money » et « OrangeMoney » sont équivalents
+            if (cleNom(autorise).isNotEmpty() && cleNom(autorise) == cleNom(recu)) return@any true
             // Numéro : l'expéditeur reçu « +22370000000 » correspond au numéro autorisé « 70000000 »
             // (indicatif en plus). L'inverse est refusé : « 0000 » ne correspond pas à « 70000000 ».
             val estNumero = autorise.all { it.isDigit() || it == '+' || it == ' ' }
@@ -54,6 +55,25 @@ class Reglages(context: Context) {
             estNumero && chiffres.length >= 4 && chiffresRecus.endsWith(chiffres)
         }
     }
+
+    private fun cleNom(nom: String): String = nom.lowercase().filter { it.isLetterOrDigit() }
+
+    // Diagnostic : dernier SMS capté par l'application, transmis ou écarté par le filtre
+    fun noterSmsCapte(expediteur: String, heure: Long, transmis: Boolean) {
+        prefs.edit()
+            .putString("capte_expediteur", expediteur.take(50))
+            .putLong("capte_heure", heure)
+            .putBoolean("capte_transmis", transmis)
+            .putInt("captes_total", prefs.getInt("captes_total", 0) + 1)
+            .putInt("captes_ignores", prefs.getInt("captes_ignores", 0) + if (transmis) 0 else 1)
+            .apply()
+    }
+
+    val dernierCapteExpediteur: String get() = prefs.getString("capte_expediteur", "") ?: ""
+    val dernierCapteHeure: Long get() = prefs.getLong("capte_heure", 0L)
+    val dernierCapteTransmis: Boolean get() = prefs.getBoolean("capte_transmis", false)
+    val smsCaptes: Int get() = prefs.getInt("captes_total", 0)
+    val smsIgnores: Int get() = prefs.getInt("captes_ignores", 0)
 
     // État affiché à l'écran
     var dernierEnvoiReussi: Long

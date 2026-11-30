@@ -31,8 +31,10 @@ class SmsReceiver : BroadcastReceiver() {
 
         var ajoutes = 0
         for ((expediteur, texte) in textes) {
-            if (expediteur.isEmpty() || !reglages.expediteurAutorise(expediteur)) continue
             val heure = heures[expediteur]?.takeIf { it > 0 } ?: System.currentTimeMillis()
+            val autorise = expediteur.isNotEmpty() && reglages.expediteurAutorise(expediteur)
+            reglages.noterSmsCapte(expediteur.ifEmpty { "(inconnu)" }, heure, autorise)
+            if (!autorise) continue
             FileAttente.ajouter(appli, expediteur, texte.toString(), Envoi.iso8601(heure))
             ajoutes++
         }

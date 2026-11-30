@@ -197,6 +197,15 @@ class MainActivity : Activity() {
         lignes += "Dernier envoi réussi : " + (if (dernier > 0) format.format(Date(dernier)) else "jamais")
         val contact = reglages.dernierContact
         lignes += "Dernier contact avec la caisse : " + (if (contact > 0) format.format(Date(contact)) else "jamais")
+        // Diagnostic de réception : l'application a-t-elle vu passer des SMS, et les a-t-elle transmis ?
+        if (reglages.smsCaptes == 0) {
+            lignes += "⚠ Aucun SMS capté depuis l'installation : envoyez un SMS à ce téléphone pour vérifier la réception."
+        } else {
+            lignes += "Dernier SMS capté : " + reglages.dernierCapteExpediteur + " le " + format.format(Date(reglages.dernierCapteHeure)) +
+                (if (reglages.dernierCapteTransmis) " → transmis à la caisse" else " → IGNORÉ (expéditeur non autorisé)")
+            lignes += "SMS captés : " + reglages.smsCaptes + " dont " + reglages.smsIgnores + " ignoré(s) par le filtre"
+        }
+        lignes += "Expéditeurs autorisés : " + reglages.expediteursTexte.lines().filter { it.isNotBlank() }.joinToString(", ").ifEmpty { "tous" }
         if (reglages.derniereErreur.isNotEmpty()) lignes += "⚠ " + reglages.derniereErreur
         if (enVeille) lignes += "⚠ Optimisation de batterie active : le relais peut être retardé."
         etat.text = lignes.joinToString("\n")
