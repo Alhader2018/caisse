@@ -12,7 +12,7 @@ class TdpController extends Controller
 {
     public function index(Request $request)
     {
-        $tdps = TeteDePont::orderBy('nom')->get();
+        $tdps = TeteDePont::withCount('relaisTelephones')->orderBy('nom')->get();
         $editing = $request->filled('edit') ? $tdps->firstWhere('id', (int) $request->query('edit')) : null;
         return view('admin.tdps', compact('tdps', 'editing'));
     }
@@ -49,5 +49,4 @@ class TdpController extends Controller
         $tdp->update($this->validated($request, $tdp));
         AuditLog::record($request->user(), 'tdp.update', 'tete_de_pont', $tdp->id, "Modification tête de pont {$tdp->label()}" . ($tdp->actif ? '' : ' (désactivée)'), [], $tdp->id);
         return redirect()->route('admin.tdps')->with('success', "Tête de pont {$tdp->nom} mise à jour.");
-    }
-}
+    }}

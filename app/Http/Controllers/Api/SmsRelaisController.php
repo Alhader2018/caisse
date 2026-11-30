@@ -1,0 +1,124 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\RelaisTelephone;
+use App\Models\SmsRecu;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Validator;
+
+/**
+ * Réception des SMS envoyés par l'application Android « Relais SMS ».
+ * Authentification : en-tête « Authorization: Bearer <jeton> », avec
+ *  - le jeton d'un téléphone (Paramètres › Relais SMS) : SMS rattaché à la tête de pont de ce téléphone ;
+ *  - ou le jeton global SMS_RELAIS_TOKEN du .env : SMS sans tête de pont, visible par l'admin seul.
+ */
+class SmsRelaisController extends Controller
+{
+    public function store(Request $request): JsonResponse
+    {
+        $telephone = $this->authentifier($request);
+        if ($telephone === false) {
+            return $this->refus();
+        }
+
+        // Caractères de contrôle (octet nul, etc.) et UTF-8 invalide retirés : ils feraient échouer
+        // l'enregistrement (PostgreSQL refuse \0) et bloqueraient ce SMS sur le téléphone.
+        $request->merge([
+            'expediteur' => self::nettoyer($request->input('expediteur')),
+            'message' => self::nettoyer($request->input('message')),
+            'appareil' => self::nettoyer($request->input('appareil')),
+        ]);
+
+        $validator = Validator::make($request->all(), [
+            'expediteur' => ['required', 'string', 'max:50'],
+            'message' => ['required', 'string', 'max:5000'],
+            'recu_le' => ['required', 'date'],
+            'appareil' => ['nullable', 'string', 'max:100'],
+            'id' => ['nullable', 'string', 'max:64'],
+        ]);
+        if ($validator->fails()) {
+            return response()->json(['ok' => false, 'errors' => $validator->errors()], 422);
+        }
+        $data = $validator->validated();
+
+        // Heure ramenée au fuseau de l'application (Africa/Bamako), à la seconde, pour une empreinte stable
+        $recuLe = Carbon::parse($data['recu_le'])->setTimezone(config('app.timezone'))->format('Y-m-d H:i:s');
+        $expediteur = trim($data['expediteur']);
+        $message = $data['message'];
+        $tdpId = $telephone?->tete_de_pont_id;
+
+        // firstOrCreate passe par createOrFirst : deux envois simultanés du même SMS ne provoquent pas d'erreur
+        $sms = SmsRecu::firstOrCreate(
+            ['empreinte' => SmsRecu::empreinte($tdpId, $expediteur, $message, $recuLe, $data['id'] ?? null)],
+            ['tete_de_pont_id' => $tdpId, 'relais_telephone_id' => $telephone?->id, 'expediteur' => $expediteur, 'message' => $message, 'recu_le' => $recuLe, 'appareil' => $data['appareil'] ?? null],
+        );
+
+        return response()->json(
+            ['ok' => true, 'id' => $sms->id, 'doublon' => !$sms->wasRecentlyCreated],
+            $sms->wasRecentlyCreated ? 201 : 200,
+        );
+    }
+
+    /**
+     * Signal de vie envoyé régulièrement par le téléphone, même sans SMS (nuit, journée calme).
+     * La réponse transmet au téléphone les réglages gérés depuis la caisse (expéditeurs autorisés, nom) :
+     * une modification faite dans Paramètres › Relais SMS est appliquée sans toucher au téléphone.
+     */
+    public function ping(Request $request): JsonResponse
+    {
+        $telephone = $this->authentifier($request);
+        if ($telephone === false) {
+            return $this->refus();
+        }
+        if ($telephone === null) {
+            return response()->json(['ok' => true]);
+        }
+        return response()->json([
+            'ok' => true,
+            'appareil' => $telephone->nom,
+            'tete_de_pont' => $telephone->teteDePont?->nom,
+            'expediteurs' => $telephone->listeExpediteurs(),
+        ]);
+    }
+
+    /**
+     * Retourne le téléphone du jeton (null pour le jeton global), ou false si le jeton est refusé
+     * (inconnu, téléphone retiré ou tête de pont désactivée). Met à jour le dernier contact du téléphone.
+     */
+    private function authentifier(Request $request): RelaisTelephone|null|false
+    {
+        $fourni = (string) $request->bearerToken();
+        $telephone = RelaisTelephone::parJeton($fourni);
+        if ($telephone && $telephone->teteDePont?->actif) {
+            // Une écriture par minute au plus
+            if (!$telephone->dernier_contact_le || $telephone->dernier_contact_le->lt(now()->subMinute())) {
+                $telephone->forceFill(['dernier_contact_le' => now()])->saveQuietly();
+            }
+            return $telephone;
+        }
+        $global = (string) config('services.sms_relais.token');
+        if ($global !== '' && $fourni !== '' && hash_equals($global, $fourni)) {
+            return null;
+        }
+        return false;
+    }
+
+    private function refus(): JsonResponse
+    {
+        return response()->json(['ok' => false, 'error' => 'Jeton invalide.'], 401);
+    }
+
+    private static function nettoyer(mixed $valeur): mixed
+    {
+        if (!is_string($valeur)) {
+            return $valeur;
+        }
+        $valeur = mb_scrub($valeur, 'UTF-8');
+        // Garde tabulations et retours à la ligne, retire les autres caractères de contrôle
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $valeur);
+    }
+}

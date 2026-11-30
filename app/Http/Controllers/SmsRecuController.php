@@ -1,0 +1,71 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\SmsRecu;
+use App\Models\TeteDePont;
+use App\Support\Context;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\View\View;
+
+/**
+ * SMS de l'opérateur relayés depuis le téléphone de la tête de pont : consultation seule.
+ * Chacun ne voit que les SMS de sa tête de pont (l'admin : celle choisie dans la barre du haut).
+ */
+class SmsRecuController extends Controller
+{
+    public function index(Request $request): View
+    {
+        $date = self::dateValide($request->query('date')) ?? now()->toDateString();
+        $q = trim(mb_substr((string) $request->query('q', ''), 0, 100));
+
+        $user = $request->user();
+        $tdpId = Context::tdpId($user);
+
+        $query = SmsRecu::query()
+            ->visiblesPour($user, $tdpId)
+            ->whereBetween('recu_le', [$date . ' 00:00:00', $date . ' 23:59:59'])
+            ->orderByDesc('recu_le')->orderByDesc('id');
+
+        if ($q !== '') {
+            // Insensible à la casse sur toutes les bases (LIKE est sensible à la casse sous PostgreSQL),
+            // et % ou _ tapés par l'utilisateur sont cherchés tels quels (échappés avec « ! »).
+            $like = '%' . strtr(mb_strtolower($q), ['!' => '!!', '%' => '!%', '_' => '!_']) . '%';
+            $chiffres = preg_replace('/\D+/', '', $q);
+            $query->where(function ($w) use ($like, $q, $chiffres) {
+                $w->whereRaw("LOWER(expediteur) LIKE ? ESCAPE '!'", [$like])
+                    ->orWhereRaw("LOWER(message) LIKE ? ESCAPE '!'", [$like]);
+                // « 25 000 », « 25.000 » ou « 25000 » : on compare aussi sans séparateurs
+                if ($chiffres !== '' && preg_match('/^[\d\s.,]+$/', $q)) {
+                    $w->orWhereRaw("REPLACE(REPLACE(REPLACE(message, ' ', ''), '.', ''), ',', '') LIKE ?", ['%' . $chiffres . '%']);
+                }
+            });
+        }
+
+        $dernier = SmsRecu::where('tete_de_pont_id', $tdpId ?? 0)->max('recu_le');
+        $tdp = $tdpId ? TeteDePont::find($tdpId) : null;
+
+        return view('sms.index', [
+            'tdpNom' => $tdp?->nom ?? '',
+            // Santé du relais : dernier contact de chaque téléphone (SMS ou signal de vie), pas le dernier SMS,
+            // pour ne pas alerter à tort la nuit ou pendant une période calme
+            'telephones' => $tdp ? $tdp->relaisTelephones()->orderBy('nom')->get() : collect(),
+            'smsList' => $query->limit(500)->get(),
+            'date' => $date,
+            'q' => $q,
+            'dernier' => $dernier ? Carbon::parse($dernier) : null,
+            'estAujourdhui' => $date === now()->toDateString(),
+        ]);
+    }
+
+    /** Date AAAA-MM-JJ réellement existante (refuse 2026-02-30 ou 2026-13-01), sinon null. */
+    private static function dateValide(mixed $date): ?string
+    {
+        if (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date)) {
+            return null;
+        }
+        $d = \DateTimeImmutable::createFromFormat('!Y-m-d', $date);
+        return $d && $d->format('Y-m-d') === $date ? $date : null;
+    }
+}

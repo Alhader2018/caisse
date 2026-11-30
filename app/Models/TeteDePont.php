@@ -21,6 +21,12 @@ class TeteDePont extends Model
         return $this->hasMany(SessionCaisse::class);
     }
 
+    /** Téléphones « Relais SMS » qui transmettent les SMS de l'opérateur reçus par cette tête de pont. */
+    public function relaisTelephones(): HasMany
+    {
+        return $this->hasMany(RelaisTelephone::class);
+    }
+
     public function label(): string
     {
         return "{$this->nom} ({$this->code})";

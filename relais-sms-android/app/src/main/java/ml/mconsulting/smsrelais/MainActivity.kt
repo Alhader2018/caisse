@@ -1,0 +1,233 @@
+package ml.mconsulting.smsrelais
+
+import android.Manifest
+import android.app.Activity
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.text.InputType
+import android.view.View
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** Écran unique : réglages du relais, état de la file d'attente et envoi d'un SMS de test. */
+class MainActivity : Activity() {
+
+    private lateinit var reglages: Reglages
+    private lateinit var champUrl: EditText
+    private lateinit var champJeton: EditText
+    private lateinit var champExpediteurs: EditText
+    private lateinit var champAppareil: EditText
+    private lateinit var etat: TextView
+    private val principal = Handler(Looper.getMainLooper())
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        reglages = Reglages(this)
+
+        val marge = dp(16)
+        val colonne = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(marge, marge, marge, marge)
+        }
+
+        etat = TextView(this).apply { textSize = 15f; setPadding(0, 0, 0, dp(12)) }
+        colonne.addView(etat)
+
+        // Configuration normale : fichier téléchargé dans la caisse (Paramètres › Relais SMS)
+        bouton(colonne, "Importer un fichier de configuration") { choisirFichier() }
+
+        // Saisie manuelle, repliée par défaut
+        val manuel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
+        val basculer = Button(this).apply { text = "Saisie manuelle des réglages ▼" }
+        basculer.setOnClickListener {
+            val visible = manuel.visibility == View.VISIBLE
+            manuel.visibility = if (visible) View.GONE else View.VISIBLE
+            basculer.text = if (visible) "Saisie manuelle des réglages ▼" else "Saisie manuelle des réglages ▲"
+        }
+        colonne.addView(basculer)
+        colonne.addView(manuel)
+        champUrl = champ(manuel, "Adresse de la caisse (https://…/api/sms-relais)", InputType.TYPE_TEXT_VARIATION_URI)
+        champJeton = champ(manuel, "Jeton du téléphone", InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        champExpediteurs = champ(manuel, "Expéditeurs autorisés (un par ligne ; vide = tous) — mis à jour par la caisse", InputType.TYPE_TEXT_FLAG_MULTI_LINE).apply {
+            minLines = 2
+        }
+        champAppareil = champ(manuel, "Nom de cet appareil", InputType.TYPE_CLASS_TEXT)
+        bouton(manuel, "Enregistrer") { enregistrer() }
+        remplirChamps()
+
+        bouton(colonne, "Envoyer un SMS de test à la caisse") {
+            if (reglages.estConfigure || enregistrer()) {
+                FileAttente.ajouter(this, "TEST-RELAIS", "Test du relais SMS depuis " + reglages.appareil, Envoi.iso8601(System.currentTimeMillis()))
+                envoyerMaintenant()
+            }
+        }
+        bouton(colonne, "Renvoyer la file d'attente maintenant") { envoyerMaintenant() }
+        bouton(colonne, "Ne pas mettre l'application en veille (batterie)") {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, "Réglage indisponible sur ce téléphone.", Toast.LENGTH_LONG).show()
+            }
+        }
+
+        setContentView(ScrollView(this).apply { addView(colonne) })
+        demanderPermission()
+        // Signal de vie + filet de sécurité toutes les 15 min (survit aux redémarrages)
+        Envoi.planifierSignal(applicationContext)
+        // Fichier de configuration ouvert directement avec l'application (WhatsApp, gestionnaire de fichiers…)
+        if (savedInstanceState == null) traiterIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        traiterIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        afficherEtat()
+    }
+
+    private fun traiterIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) intent.data?.let { importer(it) }
+    }
+
+    private fun choisirFichier() {
+        val choix = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            // Selon l'application qui l'a reçu, le fichier .json peut avoir l'un de ces types
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain", "application/octet-stream", "text/x-json"))
+        }
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(choix, CHOIX_FICHIER)
+        } catch (e: Exception) {
+            Toast.makeText(this, "Aucun gestionnaire de fichiers disponible.", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    @Deprecated("API Activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == CHOIX_FICHIER && resultCode == RESULT_OK) data?.data?.let { importer(it) }
+    }
+
+    private fun importer(uri: android.net.Uri) {
+        try {
+            val message = Configuration.importer(this, uri)
+            remplirChamps()
+            Toast.makeText(this, "$message Supprimez le fichier reçu : il contient la clé du téléphone.", Toast.LENGTH_LONG).show()
+            envoyerMaintenant() // signal de vie immédiat : la caisse voit le téléphone « en ligne »
+        } catch (e: Configuration.Invalide) {
+            Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun remplirChamps() {
+        champUrl.setText(reglages.url)
+        champJeton.setText(reglages.jeton)
+        champExpediteurs.setText(reglages.expediteursTexte)
+        champAppareil.setText(reglages.appareil)
+    }
+
+    companion object {
+        private const val CHOIX_FICHIER = 2
+    }
+
+    private fun enregistrer(): Boolean {
+        val url = champUrl.text.toString().trim()
+        if (!url.startsWith("https://")) {
+            Toast.makeText(this, "L'adresse doit commencer par https://", Toast.LENGTH_LONG).show()
+            return false
+        }
+        if (champJeton.text.toString().isBlank()) {
+            Toast.makeText(this, "Le jeton est obligatoire.", Toast.LENGTH_LONG).show()
+            return false
+        }
+        reglages.url = url
+        reglages.jeton = champJeton.text.toString()
+        reglages.expediteursTexte = champExpediteurs.text.toString()
+        reglages.appareil = champAppareil.text.toString()
+        Toast.makeText(this, "Réglages enregistrés.", Toast.LENGTH_SHORT).show()
+        afficherEtat()
+        return true
+    }
+
+    private fun envoyerMaintenant() {
+        etat.text = "Envoi en cours…"
+        Thread {
+            try {
+                Envoi.signalDeVie(applicationContext)
+                Envoi.viderFile(applicationContext, System.currentTimeMillis() + 60_000L)
+            } catch (e: Exception) {
+                // l'état affiché indique l'erreur ; les tâches planifiées réessaieront
+            }
+            principal.post { remplirChamps(); afficherEtat() }
+        }.start()
+    }
+
+    private fun afficherEtat() {
+        val permission = checkSelfPermission(Manifest.permission.RECEIVE_SMS) == PackageManager.PERMISSION_GRANTED
+        val enVeille = !(getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+        val dernier = reglages.dernierEnvoiReussi
+        val format = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.FRANCE)
+        val lignes = mutableListOf<String>()
+        lignes += if (permission) "✔ Réception des SMS autorisée" else "✖ Réception des SMS NON autorisée"
+        lignes += if (reglages.estConfigure) "✔ Relais configuré : « " + reglages.appareil + " »" + (if (reglages.teteDePont.isNotEmpty()) " · " + reglages.teteDePont else "") else "✖ Relais non configuré : importez le fichier de configuration"
+        lignes += "SMS en attente d'envoi : " + FileAttente.taille(this)
+        val enEchec = FileAttente.enEchec(this)
+        if (enEchec > 0) lignes += "⚠ $enEchec SMS refusé(s) plusieurs fois par la caisse (les autres SMS passent quand même)"
+        lignes += "Dernier envoi réussi : " + (if (dernier > 0) format.format(Date(dernier)) else "jamais")
+        val contact = reglages.dernierContact
+        lignes += "Dernier contact avec la caisse : " + (if (contact > 0) format.format(Date(contact)) else "jamais")
+        if (reglages.derniereErreur.isNotEmpty()) lignes += "⚠ " + reglages.derniereErreur
+        if (enVeille) lignes += "⚠ Optimisation de batterie active : le relais peut être retardé."
+        etat.text = lignes.joinToString("\n")
+        etat.setTextColor(if (permission && reglages.estConfigure && reglages.derniereErreur.isEmpty()) Color.rgb(34, 135, 34) else Color.rgb(205, 60, 20))
+    }
+
+    private fun demanderPermission() {
+        if (checkSelfPermission(Manifest.permission.RECEIVE_SMS) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECEIVE_SMS), 1)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        afficherEtat()
+    }
+
+    private fun champ(parent: LinearLayout, libelle: String, type: Int): EditText {
+        parent.addView(TextView(this).apply {
+            text = libelle
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(8), 0, 0)
+        })
+        val champ = EditText(this).apply { inputType = InputType.TYPE_CLASS_TEXT or type; isSingleLine = type != InputType.TYPE_TEXT_FLAG_MULTI_LINE }
+        parent.addView(champ)
+        return champ
+    }
+
+    private fun bouton(parent: LinearLayout, libelle: String, action: (View) -> Unit) {
+        parent.addView(Button(this).apply { text = libelle; setOnClickListener(action) })
+    }
+
+    private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+}

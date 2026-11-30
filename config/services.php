@@ -28,6 +28,13 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Jeton partagé avec l'application Android « Relais SMS » (en-tête Authorization: Bearer …)
+    'sms_relais' => [
+        'token' => env('SMS_RELAIS_TOKEN'),
+        // Expéditeurs proposés par défaut pour un nouveau téléphone (séparés par des virgules), ex. « OrangeMoney »
+        'expediteurs' => env('SMS_RELAIS_EXPEDITEURS', ''),
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),

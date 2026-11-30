@@ -6,7 +6,10 @@ use App\Models\Operation;
 use App\Services\CaisseService;
 use App\Support\Caisse;
 use App\Support\Context;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
 
@@ -22,6 +25,13 @@ class AppServiceProvider extends ServiceProvider
         Paginator::defaultView('partials.pagination');
         Paginator::defaultSimpleView('partials.pagination');
 
+        // Relais SMS : 300 requêtes/min par jeton (un téléphone qui vide sa file après une coupure
+        // ne doit pas être freiné, ni gêner les autres téléphones partageant la même IP opérateur).
+        RateLimiter::for('sms-relais', function (Request $request) {
+            $jeton = (string) $request->bearerToken();
+            return Limit::perMinute(300)->by($jeton !== '' ? 'jeton:' . hash('sha256', $jeton) : 'ip:' . $request->ip());
+        });
+
         // Données communes à toutes les pages connectées : contexte, onglets, état de la session.
         View::composer('layouts.app', function ($view) {
             $user = auth()->user();
@@ -36,7 +46,7 @@ class AppServiceProvider extends ServiceProvider
                 : 0;
 
             $labels = [
-                'saisie' => 'Saisie', 'journal' => 'Journal', 'validation' => 'Opérations', 'sessions' => 'Sessions',
+                'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'journal' => 'Journal', 'validation' => 'Opérations', 'sessions' => 'Sessions',
                 'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement opérateur', 'reclamations' => 'Réclamations',
                 'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
             ];

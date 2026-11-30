@@ -8,6 +8,7 @@ use App\Models\Operation;
 use App\Models\Pdv;
 use App\Models\Reclamation;
 use App\Models\SessionCaisse;
+use App\Models\SmsRecu;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
@@ -19,7 +20,7 @@ use Illuminate\Support\Facades\Hash;
  * la formation et les essais, avant le passage en réel.
  *
  * Supprimé (toutes les têtes de pont) : opérations (y compris annulées / supprimées),
- * sessions de caisse, réclamations, journal d'audit, PDV « vides » créés automatiquement à la saisie.
+ * sessions de caisse, réclamations, SMS relayés, journal d'audit, PDV « vides » créés automatiquement à la saisie.
  * Conservé : utilisateurs, têtes de pont et leurs réglages, PDV renseignés, commerciaux et portefeuilles.
  * Une sauvegarde complète de la base est faite juste avant ; sans elle, rien n'est supprimé.
  */
@@ -65,6 +66,7 @@ class FormationController extends Controller
         $avant = $this->comptes();
         DB::transaction(function () {
             Reclamation::query()->delete();
+            SmsRecu::query()->delete();
             // Liens internes (transferts, report de session) coupés d'abord pour ne heurter aucune clé étrangère
             Operation::withTrashed()->whereNotNull('operation_liee_id')->update(['operation_liee_id' => null]);
             Operation::withTrashed()->forceDelete();
@@ -80,7 +82,7 @@ class FormationController extends Controller
             'formation.purge',
             'registre',
             'formation',
-            "Purge des données de formation : {$avant['operations']} opération(s), {$avant['sessions']} session(s), {$avant['reclamations']} réclamation(s), {$avant['pdvs_vides']} PDV vide(s), {$avant['audit']} trace(s). Sauvegarde préalable : " . ($sauvegarde ?: 'oui'),
+            "Purge des données de formation : {$avant['operations']} opération(s), {$avant['sessions']} session(s), {$avant['reclamations']} réclamation(s), {$avant['sms']} SMS, {$avant['pdvs_vides']} PDV vide(s), {$avant['audit']} trace(s). Sauvegarde préalable : " . ($sauvegarde ?: 'oui'),
             $avant + ['sauvegarde' => $sauvegarde]
         );
 
@@ -88,13 +90,14 @@ class FormationController extends Controller
             ->with('success', 'Données de formation supprimées. Sauvegarde préalable : ' . ($sauvegarde ?: 'faite') . '.');
     }
 
-    /** @return array{operations:int, sessions:int, reclamations:int, pdvs_vides:int, audit:int} */
+    /** @return array{operations:int, sessions:int, reclamations:int, sms:int, pdvs_vides:int, audit:int} */
     private function comptes(): array
     {
         return [
             'operations'   => Operation::withTrashed()->count(),
             'sessions'     => SessionCaisse::count(),
             'reclamations' => Reclamation::count(),
+            'sms'          => SmsRecu::count(),
             'pdvs_vides'   => $this->pdvVides()->count(),
             'audit'        => AuditLog::count(),
         ];

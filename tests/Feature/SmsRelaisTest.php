@@ -1,0 +1,323 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\RelaisTelephone;
+use App\Models\SmsRecu;
+use App\Models\TeteDePont;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Carbon;
+use Tests\TestCase;
+
+class SmsRelaisTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const JETON_GLOBAL = 'jeton-global-de-test-0123456789';
+
+    private TeteDePont $t1;
+    private TeteDePont $t2;
+    private RelaisTelephone $tel1;
+    private RelaisTelephone $tel2;
+    private string $jeton1;
+    private string $jeton2;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Carbon::setTestNow('2026-11-30 10:00:00');
+        config(['services.sms_relais.token' => self::JETON_GLOBAL]);
+        $this->t1 = TeteDePont::create(['code' => 'T1', 'nom' => 'Principale', 'numero' => '70000001', 'sheet_name' => 'T1']);
+        $this->t2 = TeteDePont::create(['code' => 'T2', 'nom' => 'Marché', 'numero' => '70000002', 'sheet_name' => 'T2']);
+        [$this->tel1, $this->jeton1] = $this->telephone($this->t1, 'Tecno Awa', "OrangeMoney\n70000000");
+        [$this->tel2, $this->jeton2] = $this->telephone($this->t2, 'Itel Marché');
+    }
+
+    protected function tearDown(): void
+    {
+        Carbon::setTestNow();
+        parent::tearDown();
+    }
+
+    /** @return array{0: RelaisTelephone, 1: string} */
+    private function telephone(TeteDePont $tdp, string $nom, ?string $expediteurs = null): array
+    {
+        $tel = new RelaisTelephone(['tete_de_pont_id' => $tdp->id, 'nom' => $nom, 'expediteurs' => $expediteurs]);
+        $jeton = $tel->genererJeton();
+        return [$tel, $jeton];
+    }
+
+    private function envoyer(array $donnees, ?string $jeton)
+    {
+        $headers = $jeton === null ? [] : ['Authorization' => 'Bearer ' . $jeton];
+        return $this->postJson('/api/sms-relais', $donnees, $headers);
+    }
+
+    private function ping(string $jeton)
+    {
+        return $this->postJson('/api/sms-relais/ping', [], ['Authorization' => 'Bearer ' . $jeton]);
+    }
+
+    private function sms(array $extra = []): array
+    {
+        return array_merge([
+            'expediteur' => 'OrangeMoney',
+            'message' => 'Depot de 25 000 FCFA recu du 76000001.',
+            'recu_le' => '2026-11-30T09:55:12+00:00',
+            'appareil' => 'Tecno TDP',
+        ], $extra);
+    }
+
+    /** Fichier de configuration proposé au téléchargement dans la réponse (lien data: base64). */
+    private function fichierConfig($reponse): array
+    {
+        $this->assertSame(1, preg_match('#href="data:application/json;base64,([A-Za-z0-9+/=]+)"#', $reponse->getContent(), $m));
+        return json_decode(base64_decode($m[1]), true);
+    }
+
+    public function test_api_rattache_le_sms_au_telephone_et_a_sa_tete_de_pont_et_ignore_le_doublon(): void
+    {
+        $this->envoyer($this->sms(), $this->jeton1)->assertStatus(201)->assertJson(['ok' => true, 'doublon' => false]);
+        $this->envoyer($this->sms(['recu_le' => '2026-11-30T09:55:12Z']), $this->jeton1)->assertStatus(200)->assertJson(['doublon' => true]);
+        // Le même texte reçu par une autre tête de pont n'est pas un doublon
+        $this->envoyer($this->sms(), $this->jeton2)->assertStatus(201);
+        $this->envoyer($this->sms(), self::JETON_GLOBAL)->assertStatus(201);
+
+        $sms = SmsRecu::where('tete_de_pont_id', $this->t1->id)->sole();
+        $this->assertSame($this->tel1->id, $sms->relais_telephone_id);
+        $this->assertSame('2026-11-30 09:55:12', $sms->recu_le->format('Y-m-d H:i:s'));
+        $this->assertSame(1, SmsRecu::where('tete_de_pont_id', $this->t2->id)->count());
+        $this->assertSame(1, SmsRecu::whereNull('tete_de_pont_id')->count());
+    }
+
+    public function test_api_refuse_un_jeton_invalide_absent_remplace_ou_d_une_tete_de_pont_inactive(): void
+    {
+        $this->envoyer($this->sms(), 'mauvais')->assertStatus(401);
+        $this->envoyer($this->sms(), null)->assertStatus(401);
+
+        $ancien = $this->jeton1;
+        $this->tel1->genererJeton();
+        $this->envoyer($this->sms(), $ancien)->assertStatus(401);
+
+        $this->t2->update(['actif' => false]);
+        $this->envoyer($this->sms(), $this->jeton2)->assertStatus(401);
+
+        config(['services.sms_relais.token' => '']);
+        $this->envoyer($this->sms(), '')->assertStatus(401);
+        $this->assertSame(0, SmsRecu::count());
+    }
+
+    public function test_api_valide_les_champs(): void
+    {
+        $this->envoyer($this->sms(['recu_le' => 'hier']), $this->jeton1)->assertStatus(422)->assertJsonValidationErrors('recu_le', 'errors');
+        $this->envoyer($this->sms(['expediteur' => str_repeat('x', 51)]), $this->jeton1)->assertStatus(422);
+        $this->envoyer($this->sms(['message' => '']), $this->jeton1)->assertStatus(422);
+    }
+
+    public function test_ping_transmet_les_reglages_geres_par_la_caisse(): void
+    {
+        $this->ping($this->jeton1)->assertOk()->assertExactJson([
+            'ok' => true, 'appareil' => 'Tecno Awa', 'tete_de_pont' => 'Principale', 'expediteurs' => ['OrangeMoney', '70000000'],
+        ]);
+        $this->ping(self::JETON_GLOBAL)->assertOk()->assertExactJson(['ok' => true]);
+        $this->ping('faux')->assertStatus(401);
+    }
+
+    public function test_page_lecture_seule_du_jour_avec_recherche_et_cloisonnee_par_tete_de_pont(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+
+        $this->envoyer($this->sms(), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'Retour de 7.500 FCFA vers 76000002', 'recu_le' => '2026-11-30T08:00:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'SMS de la veille', 'recu_le' => '2026-11-29T18:00:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'SMS de l autre tete de pont']), $this->jeton2);
+        $this->envoyer($this->sms(['message' => 'SMS du jeton global']), self::JETON_GLOBAL);
+
+        $page = $this->actingAs($agent)->get('/sms-recus')->assertOk()
+            ->assertSee('SMS reçus')
+            ->assertSee('Depot de 25 000 FCFA')
+            ->assertSee('Retour de 7.500 FCFA')
+            ->assertDontSee('SMS de la veille')
+            ->assertDontSee('SMS de l autre tete de pont')
+            ->assertDontSee('SMS du jeton global')
+            ->assertSee('Dernier SMS reçu il y a 4 minutes')
+            ->assertDontSee('<form method="post" action="' . url('/sms'), false);
+        // Le plus récent en premier, et seul le SMS de moins de 10 min est surligné
+        $html = $page->getContent();
+        $this->assertLessThan(strpos($html, 'Retour de 7.500'), strpos($html, 'Depot de 25 000'));
+        $this->assertSame(1, substr_count($html, 'sms-item recent'));
+
+        // Recherche d'un montant avec ou sans séparateur, et d'un numéro
+        $this->get('/sms-recus?q=7500')->assertSee('Retour de 7.500')->assertDontSee('Depot de 25 000');
+        $this->get('/sms-recus?q=25000')->assertSee('Depot de 25 000')->assertDontSee('Retour de 7.500');
+        $this->get('/sms-recus?q=76000002')->assertSee('Retour de 7.500')->assertDontSee('Depot de 25 000');
+        $this->get('/sms-recus?date=2026-11-29')->assertSee('SMS de la veille')->assertDontSee('Depot de 25 000');
+
+        // L'admin voit la tête de pont choisie dans la barre du haut, plus les SMS du jeton global
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+        $this->actingAs($admin)->withSession(['ctx_tdp_id' => $this->t2->id])->get('/sms-recus')
+            ->assertSee('SMS de l autre tete de pont')->assertSee('SMS du jeton global')->assertSee('Jeton global')
+            ->assertDontSee('Depot de 25 000');
+    }
+
+    public function test_alerte_basee_sur_le_dernier_contact_de_chaque_telephone_et_page_protegee(): void
+    {
+        $this->get('/sms-recus')->assertRedirect(route('login'));
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+
+        // Jamais connecté : alerte
+        $this->actingAs($tdp)->get('/sms-recus')->assertSee('badge-danger', false)->assertSee("« Tecno Awa » n'a encore jamais contacté");
+
+        // Dernier SMS à 07:30 mais signal de vie récent (nuit / période calme) : pas d'alerte
+        Carbon::setTestNow('2026-11-30 07:30:00');
+        $this->envoyer($this->sms(['recu_le' => '2026-11-30T07:30:00Z']), $this->jeton1)->assertStatus(201);
+        Carbon::setTestNow('2026-11-30 09:50:00');
+        $this->ping($this->jeton1)->assertOk();
+        $this->assertSame('2026-11-30 09:50:00', $this->tel1->fresh()->dernier_contact_le->format('Y-m-d H:i:s'));
+        Carbon::setTestNow('2026-11-30 10:00:00');
+        $this->actingAs($tdp)->get('/sms-recus')->assertOk()
+            ->assertSee('Dernier SMS reçu il y a 2 heures')->assertSee('Tecno Awa : en ligne')
+            ->assertDontSee('badge-danger', false)->assertDontSee('ne contacte plus');
+
+        // Un second téléphone jamais connecté déclenche l'alerte pour lui seul
+        $this->telephone($this->t1, 'Samsung secours');
+        $this->actingAs($tdp)->get('/sms-recus')->assertSee("« Samsung secours » n'a encore jamais contacté")->assertDontSee('« Tecno Awa » ne contacte plus');
+
+        // Plus aucun contact depuis plus de 2 h : alerte
+        Carbon::setTestNow('2026-11-30 12:00:00');
+        $this->actingAs($tdp)->get('/sms-recus')->assertSee('« Tecno Awa » ne contacte plus la caisse depuis plus de 2 h')->assertSee('Tecno Awa : injoignable');
+    }
+
+    public function test_api_nettoie_les_caracteres_de_controle_et_distingue_les_sms_identiques_par_leur_identifiant(): void
+    {
+        $this->envoyer($this->sms(['message' => "Depot\u{0000} de 1 000\u{0007} FCFA\nRef 42", 'expediteur' => "Orange\u{0000}"]), $this->jeton1)->assertStatus(201);
+        $sms = SmsRecu::firstOrFail();
+        $this->assertSame("Depot de 1 000 FCFA\nRef 42", $sms->message);
+        $this->assertSame('Orange', $sms->expediteur);
+
+        // Deux SMS identiques dans la même seconde mais distincts sur le téléphone : deux lignes
+        $this->envoyer($this->sms(['id' => 'uuid-a']), $this->jeton1)->assertStatus(201);
+        $this->envoyer($this->sms(['id' => 'uuid-b']), $this->jeton1)->assertStatus(201);
+        // Renvoi du même SMS (même identifiant) : doublon
+        $this->envoyer($this->sms(['id' => 'uuid-a']), $this->jeton1)->assertStatus(200);
+        $this->assertSame(3, SmsRecu::count());
+    }
+
+    public function test_page_date_invalide_et_recherche_insensible_a_la_casse_et_aux_jokers(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $this->envoyer($this->sms(['expediteur' => 'OrangeMoney', 'message' => 'Depot ORANGE recu']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => 'Autre', 'message' => 'Taux 100% garanti', 'recu_le' => '2026-11-30T09:00:00Z']), $this->jeton1);
+
+        $this->actingAs($agent);
+        foreach (['2026-02-30', '2026-13-45', 'n-importe-quoi'] as $date) {
+            $this->get('/sms-recus?date=' . $date)->assertOk()->assertSee('Depot ORANGE recu');
+        }
+        $this->get('/sms-recus?q=orange')->assertSee('Depot ORANGE recu')->assertDontSee('Taux 100');
+        $this->get('/sms-recus?q=ORANGEMONEY')->assertSee('Depot ORANGE recu');
+        $this->get('/sms-recus?q=%25')->assertSee('Taux 100% garanti')->assertDontSee('Depot ORANGE recu');
+        $this->get('/sms-recus?q=_')->assertSee('Aucun SMS ne correspond');
+    }
+
+    public function test_limite_de_debit_comptee_par_jeton(): void
+    {
+        for ($i = 0; $i < 300; $i++) {
+            $this->ping($this->jeton1)->assertOk();
+        }
+        $this->ping($this->jeton1)->assertStatus(429);
+        // Un autre téléphone (même IP) n'est pas freiné
+        $this->ping($this->jeton2)->assertOk();
+    }
+
+    public function test_purge_de_formation_supprime_les_sms_mais_garde_les_telephones(): void
+    {
+        $dir = sys_get_temp_dir() . '/caisse_test_sms_' . uniqid();
+        config(['caisse.sauvegarde.dossier' => $dir]);
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+        $this->envoyer($this->sms(), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => 'TEST-RELAIS']), self::JETON_GLOBAL);
+
+        $this->actingAs($admin)->get(route('admin.formation'))->assertSee('relayés par les téléphones');
+        $this->actingAs($admin)->post(route('admin.formation.purge'), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])
+            ->assertSessionHasNoErrors();
+        $this->assertSame(0, SmsRecu::count());
+        $this->assertSame(2, RelaisTelephone::count());
+        $this->envoyer($this->sms(), $this->jeton1)->assertStatus(201);
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        @rmdir($dir);
+    }
+
+    public function test_ajouter_un_telephone_telecharge_un_fichier_de_configuration_utilisable(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+
+        $this->actingAs($tdp)->get(route('admin.relais'))->assertOk()
+            ->assertSee('Comment installer un téléphone relais')->assertSee('Tecno Awa')->assertDontSee('Itel Marché');
+
+        $reponse = $this->actingAs($tdp)->post(route('admin.relais.store'), ['nom' => 'Nokia caisse', 'expediteurs' => "OrangeMoney\n\n OrangeMoney ;Wave"])
+            ->assertOk()->assertSee('Téléphone ajouté')->assertSessionMissing('nouveau');
+        $config = $this->fichierConfig($reponse);
+        $this->assertSame('relais-sms-config', $config['type']);
+        $this->assertSame(url('/api/sms-relais'), $config['url']);
+        $this->assertSame('Nokia caisse', $config['appareil']);
+        $this->assertSame('Principale', $config['tete_de_pont']);
+        $this->assertSame(['OrangeMoney', 'Wave'], $config['expediteurs']);
+        $this->assertSame(64, strlen($config['jeton']));
+        // Le jeton n'est stocké nulle part en clair
+        $this->assertStringNotContainsString($config['jeton'], json_encode(session()->all()));
+        $this->assertDatabaseMissing('relais_telephones', ['jeton_hash' => $config['jeton']]);
+
+        // Le fichier fonctionne : SMS rattaché au nouveau téléphone
+        $this->envoyer($this->sms(), $config['jeton'])->assertStatus(201);
+        $nokia = RelaisTelephone::where('nom', 'Nokia caisse')->sole();
+        $this->assertSame($nokia->id, SmsRecu::sole()->relais_telephone_id);
+
+        // Le fichier n'est plus proposé ensuite
+        $this->get(route('admin.relais'))->assertDontSee('data:application/json', false);
+    }
+
+    public function test_modifier_regenerer_et_retirer_un_telephone(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $this->actingAs($tdp);
+
+        // Modification des expéditeurs : transmise au téléphone au prochain signal de vie
+        $this->put(route('admin.relais.update', $this->tel1), ['nom' => 'Tecno Awa', 'expediteurs' => 'Wave'])->assertRedirect(route('admin.relais'));
+        $this->ping($this->jeton1)->assertJson(['expediteurs' => ['Wave']]);
+
+        // Nouveau fichier : l'ancien jeton cesse de fonctionner, le nouveau marche
+        $config = $this->fichierConfig($this->post(route('admin.relais.fichier', $this->tel1))->assertOk()->assertSee("L'ancien fichier ne fonctionne plus", false));
+        $this->ping($this->jeton1)->assertStatus(401);
+        $this->ping($config['jeton'])->assertOk();
+
+        // Retrait : plus aucun envoi possible, les SMS déjà reçus sont conservés
+        $this->envoyer($this->sms(), $config['jeton'])->assertStatus(201);
+        $this->delete(route('admin.relais.destroy', $this->tel1))->assertRedirect(route('admin.relais'));
+        $this->envoyer($this->sms(['message' => 'apres retrait']), $config['jeton'])->assertStatus(401);
+        $this->assertSame(1, SmsRecu::count());
+        $this->assertNull(SmsRecu::sole()->relais_telephone_id);
+        $this->assertSame(['relais.modif', 'relais.fichier', 'relais.retrait'], \App\Models\AuditLog::pluck('action')->all());
+    }
+
+    public function test_droits_sur_les_telephones(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $admin = User::factory()->create(['username' => 'admin', 'role' => 'admin']);
+
+        // L'agent n'a pas accès aux réglages
+        $this->actingAs($agent)->get(route('admin.relais'))->assertForbidden();
+        $this->actingAs($agent)->post(route('admin.relais.store'), ['nom' => 'X'])->assertForbidden();
+
+        // Une tête de pont ne touche pas aux téléphones d'une autre
+        $this->actingAs($tdp)->delete(route('admin.relais.destroy', $this->tel2))->assertNotFound();
+        $this->actingAs($tdp)->post(route('admin.relais.fichier', $this->tel2))->assertNotFound();
+        $this->ping($this->jeton2)->assertOk();
+
+        // L'admin gère la tête de pont choisie dans la barre du haut
+        $this->actingAs($admin)->withSession(['ctx_tdp_id' => $this->t2->id])->get(route('admin.relais'))->assertSee('Itel Marché')->assertDontSee('Tecno Awa');
+        $this->actingAs($admin)->withSession(['ctx_tdp_id' => $this->t2->id])->delete(route('admin.relais.destroy', $this->tel2))->assertRedirect();
+        $this->ping($this->jeton2)->assertStatus(401);
+    }
+}

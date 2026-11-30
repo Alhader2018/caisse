@@ -18,6 +18,7 @@
                 <tr><td>Opérations (y compris annulées et supprimées, transferts)</td><td class="num">{{ number_format($comptes['operations'], 0, ',', ' ') }}</td></tr>
                 <tr><td>Sessions de caisse (ouvertures, clôtures, écarts)</td><td class="num">{{ number_format($comptes['sessions'], 0, ',', ' ') }}</td></tr>
                 <tr><td>Réclamations</td><td class="num">{{ number_format($comptes['reclamations'], 0, ',', ' ') }}</td></tr>
+                <tr><td>SMS de l'opérateur relayés par les téléphones (onglet « SMS reçus »)</td><td class="num">{{ number_format($comptes['sms'], 0, ',', ' ') }}</td></tr>
                 <tr><td>PDV créés automatiquement à la saisie (numéro seul, sans responsable, téléphone, notes ni commercial)</td><td class="num">{{ number_format($comptes['pdvs_vides'], 0, ',', ' ') }}</td></tr>
                 <tr><td>Journal d'audit (Traces) — seule l'entrée « purge effectuée » sera gardée</td><td class="num">{{ number_format($comptes['audit'], 0, ',', ' ') }}</td></tr>
             </tbody>

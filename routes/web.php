@@ -5,6 +5,7 @@ use App\Http\Controllers\Admin\AuditController;
 use App\Http\Controllers\Admin\FormationController;
 use App\Http\Controllers\Admin\PdvController;
 use App\Http\Controllers\Admin\PortefeuilleController;
+use App\Http\Controllers\Admin\RelaisController;
 use App\Http\Controllers\Admin\SauvegardeController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
@@ -19,6 +20,7 @@ use App\Http\Controllers\RapprochementController;
 use App\Http\Controllers\ReclamationController;
 use App\Http\Controllers\SaisieController;
 use App\Http\Controllers\SessionController;
+use App\Http\Controllers\SmsRecuController;
 use App\Http\Controllers\TicketController;
 use App\Http\Controllers\ValidationController;
 use App\Support\Caisse;
@@ -49,6 +51,9 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('/operations', [OperationController::class, 'store'])->name('operations.store');
         Route::put('/operations/{operation}', [OperationController::class, 'update'])->name('operations.update');
         Route::delete('/operations/{operation}', [OperationController::class, 'destroy'])->name('operations.destroy');
+
+        // SMS de l'opérateur relayés depuis le téléphone de la tête de pont (lecture seule)
+        Route::get('/sms-recus', [SmsRecuController::class, 'index'])->name('sms');
     });
 
     Route::get('/journal', [JournalController::class, 'index'])->name('journal');
@@ -127,5 +132,12 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/ticket', [TicketController::class, 'settings'])->name('ticket');
         Route::put('/ticket', [TicketController::class, 'updateSettings'])->name('ticket.update');
         Route::get('/ticket/essai', [TicketController::class, 'test'])->name('ticket.test');
+
+        // Téléphones « Relais SMS » de la tête de pont (fichier de configuration à importer dans l'application)
+        Route::get('/relais-sms', [RelaisController::class, 'index'])->name('relais');
+        Route::post('/relais-sms', [RelaisController::class, 'store'])->middleware('throttle:20,1')->name('relais.store');
+        Route::put('/relais-sms/{telephone}', [RelaisController::class, 'update'])->name('relais.update');
+        Route::post('/relais-sms/{telephone}/fichier', [RelaisController::class, 'fichier'])->middleware('throttle:20,1')->name('relais.fichier');
+        Route::delete('/relais-sms/{telephone}', [RelaisController::class, 'destroy'])->name('relais.destroy');
     });
 });

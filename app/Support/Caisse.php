@@ -282,10 +282,10 @@ final class Caisse
     public static function tabsForRole(?string $role): array
     {
         return match ($role) {
-            'agent_saisie' => ['saisie', 'journal'],
+            'agent_saisie' => ['saisie', 'sms', 'journal'],
             'consulter'    => ['bilan', 'tableau', 'journal', 'pdv', 'sessions', 'reclamations'],
-            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'journal', 'pdv', 'reclamations', 'bilan'],
-            default        => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
+            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'reclamations', 'bilan'],
+            default        => ['saisie', 'sms', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
         };
     }
 

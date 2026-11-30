@@ -23,20 +23,23 @@
 
     <div class="table-wrap">
         <table>
-            <thead><tr><th>Code</th><th>Nom</th><th>Onglet Excel</th><th style="text-align:right">Statut</th></tr></thead>
+            <thead><tr><th>Code</th><th>Nom</th><th>Onglet Excel</th><th>Relais SMS</th><th style="text-align:right">Statut</th></tr></thead>
             <tbody>
             @forelse ($tdps as $t)
                 <tr>
                     <td><strong>{{ $t->code }}</strong>@if ($t->numero)<span class="cell-sub">SIM {{ fpdv($t->numero) }}</span>@endif</td>
                     <td>{{ $t->nom }}</td>
                     <td>{{ $t->sheet_name }}</td>
+                    <td title="Gérés dans Paramètres › Relais SMS (choisir la tête de pont dans la barre du haut)">
+                        <span class="badge {{ $t->relais_telephones_count ? 'badge-ok' : 'badge-muted' }}">{{ $t->relais_telephones_count ? $t->relais_telephones_count . ' téléphone' . ($t->relais_telephones_count > 1 ? 's' : '') : 'Aucun téléphone' }}</span>
+                    </td>
                     <td class="cell-actions">
                         <span class="badge {{ $t->actif ? 'badge-ok' : 'badge-muted' }}">{{ $t->actif ? 'Active' : 'Inactive' }}</span>
                         <a class="btn-link" href="{{ route('admin.tdps', ['edit' => $t->id]) }}">Modifier</a>
                     </td>
                 </tr>
             @empty
-                <tr><td colspan="4" class="empty-cell">Aucune tête de pont. Créez la première ci-dessus.</td></tr>
+                <tr><td colspan="5" class="empty-cell">Aucune tête de pont. Créez la première ci-dessus.</td></tr>
             @endforelse
             </tbody>
         </table>

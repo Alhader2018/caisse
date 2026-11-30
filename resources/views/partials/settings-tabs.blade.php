@@ -15,6 +15,7 @@
     @endif
     @if ($u->canManage())
         <a class="tab-btn {{ request()->routeIs('admin.ticket*') ? 'active' : '' }}" href="{{ route('admin.ticket') }}">Ticket de caisse</a>
+        <a class="tab-btn {{ request()->routeIs('admin.relais*') ? 'active' : '' }}" href="{{ route('admin.relais') }}">Relais SMS</a>
     @endif
     @if ($u->isAdmin())
         <a class="tab-btn {{ request()->routeIs('admin.users*') ? 'active' : '' }}" href="{{ route('admin.users') }}">Utilisateurs</a>
