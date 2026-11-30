@@ -33,8 +33,8 @@ class RelaisController extends Controller
             'telephones' => $telephones,
             'editing' => $editing,
             'nouveau' => $nouveau,
-            'expediteursParDefaut' => $telephones->first()?->expediteurs
-                ?? implode("\n", RelaisTelephone::normaliserExpediteurs((string) config('services.sms_relais.expediteurs'))),
+            // Par défaut, aucun filtre : tous les SMS du téléphone sont transmis (l'agent ignore ceux qui ne le concernent pas)
+            'expediteursParDefaut' => implode("\n", RelaisTelephone::normaliserExpediteurs((string) config('services.sms_relais.expediteurs'))),
             'apkUrl' => is_file($apk) ? asset('telechargements/RelaisSMS.apk') . '?v=' . filemtime($apk) : null,
         ]);
     }

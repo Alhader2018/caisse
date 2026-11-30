@@ -391,6 +391,26 @@ class SmsRelaisTest extends TestCase
         $this->actingAs($tdp)->post(route('admin.relais.autoriser', $this->tel2), ['expediteur' => 'X'])->assertNotFound();
     }
 
+    public function test_par_defaut_tous_les_sms_sont_transmis(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+
+        // Formulaire d'ajout : aucun filtre proposé, même si un autre téléphone en a un
+        $html = $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('laisser vide pour transmettre tous les SMS')->getContent();
+        $this->assertMatchesRegularExpression('#<textarea id="relaisExp"[^>]*></textarea>#', $html);
+
+        // Téléphone ajouté sans filtre : le signal de vie lui envoie une liste vide (= tout transmettre)
+        $config = $this->fichierConfig($this->actingAs($tdp)->post(route('admin.relais.store'), ['nom' => 'Nouveau', 'expediteurs' => '']));
+        $this->assertSame([], $config['expediteurs']);
+        $this->ping($config['jeton'])->assertJson(['expediteurs' => []]);
+
+        // La migration « tout transmettre » retire les filtres existants
+        $migration = require database_path('migrations/2026_12_01_000200_relais_sms_tout_transmettre.php');
+        $migration->up();
+        $this->assertNull($this->tel1->fresh()->expediteurs);
+        $this->ping($this->jeton1)->assertJson(['expediteurs' => []]);
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);

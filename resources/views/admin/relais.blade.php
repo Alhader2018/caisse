@@ -70,7 +70,7 @@
             <li>Touchez <strong>« Envoyer un SMS de test à la caisse »</strong> : il doit apparaître dans l'onglet <a href="{{ route('sms') }}">SMS reçus</a>.</li>
             <li>Touchez <strong>« Ne pas mettre l'application en veille »</strong> et autorisez le démarrage automatique si le téléphone le propose.</li>
         </ol>
-        <p class="hint" style="margin:8px 0 0">Les expéditeurs autorisés et le nom du téléphone se modifient ici : le téléphone applique les changements tout seul dans les 15 minutes. Un téléphone perdu ou remplacé : <strong>Retirer</strong> (il ne peut plus rien envoyer).</p>
+        <p class="hint" style="margin:8px 0 0">Le nom du téléphone et un éventuel filtre d'expéditeurs se modifient ici : le téléphone applique les changements tout seul dans les 15 minutes. Un téléphone perdu ou remplacé : <strong>Retirer</strong> (il ne peut plus rien envoyer).</p>
     </div>
 
     <form method="post" action="{{ $editing ? route('admin.relais.update', $editing) : route('admin.relais.store') }}" style="margin-bottom:16px" class="no-print">
@@ -83,11 +83,11 @@
                 <input id="relaisNom" name="nom" type="text" required maxlength="100" placeholder="Ex. Tecno de Awa" value="{{ old('nom', $editing?->nom) }}">
             </div>
             <div class="field">
-                <label for="relaisExp">Expéditeurs autorisés (un par ligne ; vide = tous les SMS)</label>
-                <textarea id="relaisExp" name="expediteurs" rows="2" maxlength="1000" placeholder="Ex. OrangeMoney">{{ old('expediteurs', $editing ? $editing->expediteurs : $expediteursParDefaut) }}</textarea>
+                <label for="relaisExp">Filtre d'expéditeurs (facultatif) — laisser vide pour transmettre tous les SMS</label>
+                <textarea id="relaisExp" name="expediteurs" rows="2" maxlength="1000" placeholder="Vide = tous les SMS (recommandé)">{{ old('expediteurs', $editing ? $editing->expediteurs : $expediteursParDefaut) }}</textarea>
             </div>
         </div>
-        <p class="hint" style="margin:4px 0 8px">Indiquez le nom (ou le numéro) qui envoie les SMS Mobile Money, sinon les SMS personnels reçus sur ce téléphone seront aussi transmis.</p>
+        <p class="hint" style="margin:4px 0 8px">Recommandé : laisser vide. Tous les SMS reçus par ce téléphone arrivent dans la caisse et l'agent ignore ceux qui ne concernent pas les opérations. Remplir ce champ seulement pour ne transmettre que certains expéditeurs (un par ligne).</p>
         <div class="form-actions">
             <button type="submit" class="btn btn-primary btn-sm">{{ $editing ? 'Enregistrer' : 'Ajouter et télécharger le fichier' }}</button>
             @if ($editing)<a class="btn btn-sm" href="{{ route('admin.relais') }}">Annuler</a>@endif
