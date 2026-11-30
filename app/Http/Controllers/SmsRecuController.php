@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\SmsRecu;
 use App\Models\TeteDePont;
 use App\Support\Context;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\View\View;
@@ -57,6 +58,31 @@ class SmsRecuController extends Controller
             'dernier' => $dernier ? Carbon::parse($dernier) : null,
             'estAujourdhui' => $date === now()->toDateString(),
         ]);
+    }
+
+    /**
+     * Alerte « nouveau SMS » sur toutes les pages : SMS visibles arrivés après l'identifiant `apres`
+     * (mêmes droits que la page). Sans `apres`, ne renvoie que le dernier identifiant (point de départ).
+     */
+    public function nouveaux(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $visibles = fn () => SmsRecu::query()->visiblesPour($user, Context::tdpId($user));
+        $dernierId = (int) $visibles()->max('id');
+        $apres = $request->query('apres');
+
+        $sms = [];
+        if (is_numeric($apres)) {
+            $sms = $visibles()->where('id', '>', (int) $apres)->orderByDesc('id')->limit(20)->get()
+                ->map(fn (SmsRecu $s) => [
+                    'id' => $s->id,
+                    'heure' => $s->recu_le->format('H:i'),
+                    'expediteur' => $s->expediteur,
+                    'extrait' => mb_strimwidth(preg_replace('/\s+/u', ' ', $s->message), 0, 140, '…'),
+                ])->all();
+        }
+
+        return response()->json(['dernier_id' => $dernierId, 'sms' => $sms])->header('Cache-Control', 'no-store');
     }
 
     /** Date AAAA-MM-JJ réellement existante (refuse 2026-02-30 ou 2026-13-01), sinon null. */

@@ -64,7 +64,7 @@
 
         <div class="sms-list">
             @forelse ($smsList as $sms)
-                <article class="sms-item {{ $sms->recu_le->gte($seuilRecent) ? 'recent' : '' }}">
+                <article class="sms-item {{ $sms->recu_le->gte($seuilRecent) ? 'recent' : '' }}" data-id="{{ $sms->id }}">
                     <div class="sms-heure">
                         {{ $sms->recu_le->format('H:i') }}
                         <small>{{ $sms->recu_le->format('s') }} s</small>
@@ -110,7 +110,10 @@
       .then(function (html) {
         var neuf = new DOMParser().parseFromString(html, 'text/html').getElementById('smsZone');
         var zone = document.getElementById('smsZone');
-        if (neuf && zone && !enSaisie()) zone.innerHTML = neuf.innerHTML;
+        if (neuf && zone && !enSaisie()) {
+          zone.innerHTML = neuf.innerHTML;
+          if (window.smsAlerteMarquerPage) window.smsAlerteMarquerPage(); // nouveaux SMS en rouge
+        }
       })
       .catch(function () { /* réseau coupé ou session expirée : on réessaiera au prochain tour */ });
   }, 20000);

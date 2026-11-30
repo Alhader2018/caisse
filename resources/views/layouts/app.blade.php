@@ -64,7 +64,7 @@
             <nav class="main-tabs" role="tablist">
                 <div class="orange-brand-square" title="Caisse UV"><span>UV</span><i aria-hidden="true"></i></div>
                 @foreach ($navTabs as $tab)
-                    <a class="main-tab {{ request()->routeIs($tab['route'], $tab['route'].'.*') ? 'active' : '' }}" href="{{ route($tab['route']) }}" role="tab">
+                    <a class="main-tab {{ request()->routeIs($tab['route'], $tab['route'].'.*') ? 'active' : '' }}" href="{{ route($tab['route']) }}" role="tab" data-tab="{{ $tab['route'] }}">
                         {{ $tab['label'] }}
                         @if ($tab['count'] > 0)<span class="nav-count-badge">{{ $tab['count'] }}</span>@endif
                     </a>
@@ -137,5 +137,10 @@
 </script>
 @stack('scripts')
 <script src="{{ asset('js/jeton.js') }}?v=1"></script>
+@if (collect($navTabs)->contains('route', 'sms'))
+    {{-- Alerte rouge « Nouveau SMS » sur toutes les pages (agent, tête de pont, admin) --}}
+    <script src="{{ asset('js/sms-alerte.js') }}?v=1" data-url="{{ route('sms.nouveaux') }}" data-page="{{ route('sms') }}"
+            data-user="{{ $authUser->id }}" data-sur-page-sms="{{ request()->routeIs('sms') ? '1' : '0' }}"></script>
+@endif
 </body>
 </html>

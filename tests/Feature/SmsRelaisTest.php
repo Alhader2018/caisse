@@ -300,6 +300,39 @@ class SmsRelaisTest extends TestCase
         $this->assertSame(['relais.modif', 'relais.fichier', 'relais.retrait'], \App\Models\AuditLog::pluck('action')->all());
     }
 
+    public function test_alerte_nouveaux_sms_sur_toutes_les_pages(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $consult = User::factory()->create(['username' => 'consult', 'role' => 'consulter']);
+
+        // Script d'alerte présent sur les pages des rôles qui ont l'onglet SMS, pas pour la consultation
+        $this->actingAs($agent)->get(route('saisie'))->assertOk()->assertSee('js/sms-alerte.js', false)->assertSee('data-tab="sms"', false);
+        $this->actingAs($consult)->get(route('bilan'))->assertOk()->assertDontSee('js/sms-alerte.js', false);
+        $this->actingAs($consult)->getJson(route('sms.nouveaux'))->assertForbidden();
+
+        // Sans point de départ : seulement le dernier identifiant
+        $this->actingAs($agent)->getJson(route('sms.nouveaux'))->assertOk()->assertExactJson(['dernier_id' => 0, 'sms' => []]);
+
+        $this->envoyer($this->sms(['message' => "Depot de 5 000 FCFA\n<b>Ref</b> 1"]), $this->jeton1);
+        $id1 = SmsRecu::max('id');
+        $this->envoyer($this->sms(['message' => 'Autre TDP', 'recu_le' => '2026-11-30T09:58:00Z']), $this->jeton2);
+        $this->envoyer($this->sms(['message' => 'Retour de 2 000 FCFA', 'recu_le' => '2026-11-30T09:59:30Z']), $this->jeton1);
+        $id3 = SmsRecu::max('id');
+
+        // Après un identifiant : les SMS plus récents de SA tête de pont, du plus récent au plus ancien
+        $this->actingAs($agent)->getJson(route('sms.nouveaux', ['apres' => 0]))->assertOk()
+            ->assertJsonPath('dernier_id', $id3)
+            ->assertJsonCount(2, 'sms')
+            ->assertJsonPath('sms.0.extrait', 'Retour de 2 000 FCFA')
+            ->assertJsonPath('sms.0.heure', '09:59')
+            ->assertJsonPath('sms.1.extrait', 'Depot de 5 000 FCFA <b>Ref</b> 1'); // texte brut (affiché en textContent)
+        $this->actingAs($agent)->getJson(route('sms.nouveaux', ['apres' => $id1]))->assertJsonCount(1, 'sms');
+        $this->actingAs($agent)->getJson(route('sms.nouveaux', ['apres' => $id3]))->assertJsonCount(0, 'sms');
+
+        // Page SMS : chaque SMS porte son identifiant (mise en rouge des nouveaux)
+        $this->actingAs($agent)->get('/sms-recus')->assertSee('data-id="' . $id3 . '"', false)->assertSee('data-sur-page-sms="1"', false);
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
