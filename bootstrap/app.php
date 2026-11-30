@@ -22,6 +22,7 @@ return Application::configure(basePath: dirname(__DIR__))
         // d'origine pour que les cookies de session et les liens soient corrects.
         $middleware->trustProxies(at: '*');
         $middleware->append(\App\Http\Middleware\AdaptSecureCookie::class);
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         // Règle métier non respectée : retour au formulaire avec le message, sans page d'erreur.

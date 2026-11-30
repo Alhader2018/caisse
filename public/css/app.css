@@ -2623,3 +2623,32 @@ button.btn-link, a.btn-link { font: inherit; }
 .quick-amounts-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin: -4px 0 12px; font-size: 12px; }
 .quick-amt-pop { animation: quickPop .25s ease-out 1; }
 @keyframes quickPop { 0% { transform: scale(1); } 40% { transform: scale(.94); background: var(--primary, #ff7900); color: #000; } 100% { transform: scale(1); } }
+
+/* Session d'un jour précédent non clôturée : saisie bloquée */
+.slim-session-pill.stale { border-color: var(--danger, #c62828); background: var(--danger, #c62828); color: #ffffff; font-weight: 800; }
+.stale-session-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px;
+  margin-bottom: 12px; padding: 10px 14px; border-radius: 10px;
+  background: var(--danger, #c62828); color: #ffffff;
+}
+.stale-session-bar strong { display: block; font-size: 14px; }
+.stale-session-bar span { font-size: 12.5px; opacity: .95; }
+.stale-session-bar .btn { background: #ffffff; color: var(--danger, #c62828); border-color: #ffffff; font-weight: 800; }
+
+/* Paramètres → Sauvegardes */
+.backup-status { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; border: 2px solid; }
+.backup-status strong { display: block; font-size: 15px; }
+.backup-status span { font-size: 12.5px; }
+.backup-status.is-ok { border-color: var(--ok, #1a7f37); background: var(--ok-soft, #e8f5ec); color: var(--ok, #1a7f37); }
+.backup-status.is-late { border-color: var(--danger, #c62828); background: var(--danger-soft, #fdecea); color: var(--danger, #c62828); }
+.backup-cron { display: inline-block; margin-top: 4px; padding: 4px 6px; background: #ffffff; border: 1px solid var(--border, #e5e5e5); border-radius: 6px; word-break: break-all; }
+
+/* Saisie : motif de modification et transfert lié */
+.edit-motif-box { margin-bottom: 12px; padding: 10px 12px; border: 2px solid var(--warning, #b26a00); border-radius: 10px; background: var(--warning-soft, #fff4e0); }
+.edit-motif-box label { display: block; margin-bottom: 6px; font-size: 13px; color: #6b3d00; }
+.edit-motif-box input { width: 100%; }
+.transfert-note { margin-top: 6px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--info, #1d4ed8); background: var(--info-soft, #e8efff); color: var(--info, #1d4ed8); font-size: 12.5px; }
+.transfert-note strong { color: inherit; }
+.transfert-note > span { display: block; margin-top: 2px; }
+.vcard-transfert { border-left-color: var(--info, #1d4ed8) !important; }
+.vcard-transfert-note { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--info-soft, #e8efff); color: var(--info, #1d4ed8); font-size: 12.5px; font-weight: 700; }

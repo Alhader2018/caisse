@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Admin\AuditController;
 use App\Http\Controllers\Admin\PdvController;
 use App\Http\Controllers\Admin\PortefeuilleController;
+use App\Http\Controllers\Admin\SauvegardeController;
 use App\Http\Controllers\Admin\TdpController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\AuthController;
@@ -97,6 +98,11 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::put('/utilisateurs/{user}', [UserController::class, 'update'])->name('users.update');
 
         Route::get('/journal-audit', [AuditController::class, 'index'])->name('audit');
+
+        // Sauvegardes de la base
+        Route::get('/sauvegardes', [SauvegardeController::class, 'index'])->name('sauvegardes');
+        Route::post('/sauvegardes', [SauvegardeController::class, 'store'])->middleware('throttle:6,1')->name('sauvegardes.store');
+        Route::get('/sauvegardes/{nom}', [SauvegardeController::class, 'download'])->where('nom', 'caisse_[0-9_]+\.(sql|sqlite|jsonl)\.gz')->name('sauvegardes.download');
 
         // Mise à jour portefeuille par import (réservée à l'administrateur)
         Route::post('/portefeuilles/import/apercu', [PortefeuilleController::class, 'preview'])->name('portefeuilles.preview');

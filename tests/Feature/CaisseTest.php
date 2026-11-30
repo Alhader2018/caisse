@@ -51,7 +51,7 @@ class CaisseTest extends TestCase
     private function op(User $u, string $tile, int $montant, string $pdv = '76000001', array $extra = [])
     {
         // Par défaut le montant est confirmé (garde-fou « montant en milliers » testé à part)
-        return $this->actingAs($u)->post(route('operations.store'), array_merge(['tile' => $tile, 'montant' => (string) $montant, 'pdv_numero' => $pdv, 'montant_confirme' => (string) $montant], $extra));
+        return $this->actingAs($u)->post(route('operations.store'), array_merge(['tile' => $tile, 'montant' => (string) $montant, 'pdv_numero' => $pdv, 'montant_confirme' => (string) $montant, 'pdv_nouveau_confirme' => $pdv], $extra));
     }
 
     private function sessionT1(): SessionCaisse
@@ -183,8 +183,12 @@ class CaisseTest extends TestCase
         $this->op($this->tdp, 'achat_uv:especes', 100000);           // +100 000 espèces
         $this->op($this->tdp, 'depot_caisse:especes', 80000, '');    // −80 000 espèces
         $entree = Operation::where('type_op', 'achat_uv')->firstOrFail();
-        $this->actingAs($this->tdp)->delete(route('operations.destroy', $entree))->assertSessionHas('error', fn ($m) => str_contains($m, 'négatif'));
+        // Une opération validée ne se supprime jamais : elle s'annule avec un motif
+        $this->actingAs($this->tdp)->delete(route('operations.destroy', $entree))->assertSessionHas('error', fn ($m) => str_contains($m, 'Annuler'));
         $this->assertNull($entree->fresh()->deleted_at);
+        // … et l'annulation est refusée si elle rendait la caisse négative
+        $this->actingAs($this->tdp)->post(route('operations.cancel', $entree), ['motif' => 'Erreur'])->assertSessionHas('error', fn ($m) => str_contains($m, 'négatif'));
+        $this->assertSame('validee', $entree->fresh()->statut);
     }
 
     public function test_envoi_uv_cree_la_reception_chez_la_tete_de_pont_destinataire(): void
@@ -192,11 +196,53 @@ class CaisseTest extends TestCase
         $this->open($this->tdp, 0, 500000);
         $this->open($this->tdp2, 0, 0);
         $this->op($this->tdp, 'envoi_uv:banque', 200000, '', ['mirror' => '1', 'mirror_tdp_id' => (string) $this->t2->id])->assertSessionMissing('error');
+        $envoi = Operation::where('tete_de_pont_id', $this->t1->id)->firstOrFail();
         $recu = Operation::where('tete_de_pont_id', $this->t2->id)->first();
         $this->assertNotNull($recu);
         $this->assertSame('appro_uv', $recu->type_op);
         $this->assertSame(200000, $recu->montant);
-        $this->assertSame('validee', $recu->statut);
+        // La réception attend l'accord du destinataire ; envoi et réception sont liés
+        $this->assertSame('en_attente', $recu->statut);
+        $this->assertSame($recu->id, $envoi->operation_liee_id);
+        $this->assertSame($envoi->id, $recu->operation_liee_id);
+        // La tête de pont expéditrice ne peut pas valider à la place du destinataire
+        $this->actingAs($this->tdp)->post(route('operations.validate', $recu))->assertSessionHas('error');
+        $this->actingAs($this->tdp2)->post(route('operations.validate', $recu))->assertSessionMissing('error');
+        $this->assertSame('validee', $recu->fresh()->statut);
+    }
+
+    public function test_transfert_refuse_annule_l_envoi_et_inversement(): void
+    {
+        $this->open($this->tdp, 0, 500000);
+        $this->open($this->tdp2, 0, 0);
+
+        // Le destinataire refuse : l'envoi est annulé, l'UV revient à l'expéditeur
+        $this->op($this->tdp, 'envoi_uv:banque', 200000, '', ['mirror_tdp_id' => (string) $this->t2->id]);
+        $envoi = Operation::where('tete_de_pont_id', $this->t1->id)->firstOrFail();
+        $this->actingAs($this->tdp2)->post(route('operations.cancel', $envoi->operation_liee_id), ['motif' => 'Rien reçu'])->assertSessionMissing('error');
+        $this->assertSame('annulee', $envoi->fresh()->statut);
+        $this->assertStringContainsString('refusé', $envoi->fresh()->motif_annulation);
+
+        // L'expéditeur annule un transfert déjà accepté : la réception est annulée aussi
+        $this->op($this->tdp, 'envoi_uv:banque', 100000, '', ['mirror_tdp_id' => (string) $this->t2->id]);
+        $envoi2 = Operation::where('tete_de_pont_id', $this->t1->id)->latest('id')->firstOrFail();
+        $this->actingAs($this->tdp2)->post(route('operations.validate', $envoi2->operation_liee_id));
+        $this->actingAs($this->tdp)->post(route('operations.cancel', $envoi2), ['motif' => 'Mauvais destinataire'])->assertSessionMissing('error');
+        $this->assertSame('annulee', Operation::find($envoi2->operation_liee_id)->statut);
+
+        // Un transfert ne se modifie pas
+        $this->op($this->tdp, 'envoi_uv:banque', 50000, '', ['mirror_tdp_id' => (string) $this->t2->id]);
+        $envoi3 = Operation::where('tete_de_pont_id', $this->t1->id)->latest('id')->firstOrFail();
+        $this->actingAs($this->tdp)->put(route('operations.update', $envoi3), ['tile' => 'envoi_uv:banque', 'montant' => '60000', 'motif_modification' => 'Erreur'])
+            ->assertSessionHas('error', fn ($m) => str_contains($m, 'ne se modifie pas'));
+
+        // Destinataire sans session ouverte : transfert refusé, rien n'est écrit
+        $this->actingAs($this->tdp2)->post(route('operations.cancel', $envoi3->operation_liee_id), ['motif' => 'Refus test']);
+        $s2 = SessionCaisse::where('tete_de_pont_id', $this->t2->id)->firstOrFail();
+        $this->actingAs($this->tdp2)->post(route('sessions.close', $s2), ['solde_ferm_especes' => '0', 'solde_ferm_uv' => '0', 'confirm' => '1'])->assertSessionMissing('error');
+        $avant = Operation::count();
+        $this->op($this->tdp, 'envoi_uv:banque', 10000, '', ['mirror_tdp_id' => (string) $this->t2->id])->assertSessionHas('error', fn ($m) => str_contains($m, 'session ouverte'));
+        $this->assertSame($avant, Operation::count());
     }
 
     /* ---------- Clôture et verrouillage ---------- */
@@ -322,6 +368,67 @@ class CaisseTest extends TestCase
 
         // La tête de pont voit l'alerte sur la carte à valider
         $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee('Montant inhabituellement petit');
+    }
+
+    public function test_session_de_la_veille_non_cloturee_bloque_la_saisie(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);                       // session du 29/11
+        $this->op($this->agent, 'achat_uv:especes', 100000)->assertSessionMissing('error');
+        $pending = Operation::firstOrFail();
+
+        // 30/11 à 02:00 : encore avant l'heure de bascule (04:00) → saisie acceptée
+        Carbon::setTestNow('2026-11-30 02:00:00');
+        $this->op($this->tdp, 'achat_uv:especes', 200000)->assertSessionMissing('error');
+
+        // 30/11 à 05:00 : la session du 29/11 aurait dû être clôturée → saisie bloquée pour tous
+        Carbon::setTestNow('2026-11-30 05:00:00');
+        $this->op($this->tdp, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
+        $this->op($this->agent, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
+        $this->assertSame(2, Operation::count());
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('non clôturée');
+
+        // La tête de pont peut toujours valider, clôturer, puis ouvrir la journée : la saisie reprend
+        $this->actingAs($this->tdp)->post(route('operations.validate', $pending))->assertSessionMissing('error');
+        $this->close($this->tdp, 1300000, 4700000)->assertSessionMissing('error');
+        $this->open($this->tdp, 1300000, 4700000)->assertSessionMissing('error');
+        $this->op($this->tdp, 'achat_uv:especes', 300000)->assertSessionMissing('error');
+        $this->assertSame('2026-11-30', Operation::latest('id')->first()->journeeIso());
+    }
+
+    public function test_sauvegarde_de_la_base_et_telechargement_reserve_a_l_admin(): void
+    {
+        $dir = sys_get_temp_dir() . '/caisse_test_sauvegardes_' . uniqid();
+        config(['caisse.sauvegarde.dossier' => $dir]);
+
+        $this->artisan('caisse:sauvegarde')->assertSuccessful();
+        $files = glob("{$dir}/caisse_*.gz");
+        $this->assertCount(1, $files);
+        $this->assertGreaterThan(100, filesize($files[0]));
+        $nom = basename($files[0]);
+
+        $this->actingAs($this->admin)->get(route('admin.sauvegardes'))->assertOk()->assertSee($nom);
+        $this->actingAs($this->admin)->get(route('admin.sauvegardes.download', $nom))->assertOk();
+        $this->actingAs($this->tdp)->get(route('admin.sauvegardes'))->assertForbidden();
+        $this->actingAs($this->tdp)->get(route('admin.sauvegardes.download', $nom))->assertForbidden();
+        // Nom de fichier détourné (« ../ ») : refusé
+        $this->actingAs($this->admin)->get('/admin/sauvegardes/..%2F..%2F.env')->assertNotFound();
+
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        @unlink("{$dir}/.htaccess");
+        @rmdir($dir);
+    }
+
+    public function test_securite_entetes_et_export_csv_sans_formule(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->tdp, 'achat_uv:especes', 50000, '76000001', ['commentaire' => '=HYPERLINK("http://pirate")']);
+
+        $page = $this->actingAs($this->tdp)->get(route('journal'));
+        $page->assertHeader('X-Frame-Options', 'SAMEORIGIN')->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $csv = $this->actingAs($this->tdp)->get(route('journal', ['export' => 'csv']))->streamedContent();
+        $this->assertStringContainsString("'=HYPERLINK", $csv);
+        $this->assertStringNotContainsString(';=HYPERLINK', $csv);
     }
 
     public function test_commande_creation_admin(): void

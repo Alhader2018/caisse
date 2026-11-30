@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Operation;
 use App\Services\CaisseService;
 use App\Services\ReportService;
+use App\Support\Caisse;
 use App\Support\Context;
 use Illuminate\Http\Request;
 
@@ -49,12 +50,12 @@ class BilanController extends Controller
             return response()->streamDownload(function () use ($bilan) {
                 $out = fopen('php://output', 'w');
                 fwrite($out, "\xEF\xBB\xBF");
-                fputcsv($out, ['Libellé', 'Détail', 'Crédit', 'Débit'], ';');
+                Caisse::csv($out, ['Libellé', 'Détail', 'Crédit', 'Débit']);
                 foreach ($bilan['rows'] as $r) {
-                    fputcsv($out, [$r['libelle'], $r['sub'], $r['credit'] ?: '', $r['debit'] ?: ''], ';');
+                    Caisse::csv($out, [$r['libelle'], $r['sub'], $r['credit'] ?: '', $r['debit'] ?: '']);
                 }
-                fputcsv($out, ['TOTAL', '', $bilan['total_credit'], $bilan['total_debit']], ';');
-                fputcsv($out, ['SOLDE', '', $bilan['solde'], ''], ';');
+                Caisse::csv($out, ['TOTAL', '', $bilan['total_credit'], $bilan['total_debit']]);
+                Caisse::csv($out, ['SOLDE', '', $bilan['solde'], '']);
                 fclose($out);
             }, "bilan_{$scope}_{$from}" . ($from !== $to ? "_{$to}" : '') . '.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
         }

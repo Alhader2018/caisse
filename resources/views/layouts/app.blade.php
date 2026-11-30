@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=37">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=40">
 </head>
 <body>
 <div class="app-shell">
@@ -35,7 +35,9 @@
                             @endforelse
                         </select>
                     @endif
-                    @if ($ctxOpen)
+                    @if ($ctxOpen && $ctxStale)
+                        <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent non clôturée">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · À clôturer</a>
+                    @elseif ($ctxOpen)
                         <a class="slim-session-pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Gérer les sessions">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Ouverte</a>
                     @elseif ($ctxTodaySession)
                         <span class="slim-session-pill closed">Journée clôturée</span>
@@ -76,6 +78,21 @@
         <div class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px">
             @yield('title') · {{ $ctxTdp?->label() }} · Journée {{ $ctxJournee }} · Imprimé le {{ now()->format('d/m/Y H:i') }}
         </div>
+        @if ($ctxOpen && $ctxStale)
+            <div class="stale-session-bar no-print" role="alert">
+                <div>
+                    <strong>Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m/Y') }} non clôturée — saisie bloquée</strong>
+                    <span>
+                        @if ($authUser->canManage())
+                            Validez ou annulez les opérations en attente, clôturez cette session, puis ouvrez celle du jour.
+                        @else
+                            La tête de pont doit clôturer cette session et ouvrir celle du jour avant toute nouvelle saisie.
+                        @endif
+                    </span>
+                </div>
+                @if ($authUser->canManage())<a class="btn btn-sm" href="{{ route('sessions') }}">Clôturer la session →</a>@endif
+            </div>
+        @endif
         @include('partials.flash')
         <div class="tab-surface">
             @yield('content')

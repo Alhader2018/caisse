@@ -47,6 +47,23 @@ class Operation extends Model
         return $this->belongsTo(Pdv::class, 'pdv_numero', 'numero');
     }
 
+    /** Transfert entre têtes de pont : l'opération jumelle (envoi ↔ réception). */
+    public function liee(): BelongsTo
+    {
+        return $this->belongsTo(Operation::class, 'operation_liee_id')->withTrashed();
+    }
+
+    public function isTransfert(): bool
+    {
+        return $this->operation_liee_id !== null;
+    }
+
+    /** Réception d'un transfert, en attente d'acceptation par la tête de pont destinataire. */
+    public function isReceptionAAccepter(): bool
+    {
+        return $this->isTransfert() && $this->type_op === 'appro_uv' && $this->statut === 'en_attente';
+    }
+
     /** @return array{0:int,1:int,2:int} */
     public function deltas(): array
     {

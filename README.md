@@ -77,14 +77,35 @@ php artisan view:cache
 3. **Annuaire PDV** : importez votre liste de PDV depuis Excel/CSV.
 4. La tête de pont ouvre la session du jour, l'agent saisit, la tête de pont valide puis clôture le soir.
 
+### 8. Sauvegardes automatiques (obligatoire)
+cPanel → **Tâches Cron** → « Une fois par minute » :
+```bash
+cd /home/COMPTE/caisse-app && php artisan schedule:run >> /dev/null 2>&1
+```
+La base est alors sauvegardée chaque jour à 13:00 et 23:30 dans `storage/app/sauvegardes`
+(30 jours conservés). Suivi et téléchargement : **Paramètres → Sauvegardes** (administrateur).
+Téléchargez au moins une sauvegarde par semaine **hors du serveur**.
+Si `pg_dump` n'est pas trouvé, indiquez son chemin dans `.env` (`CAISSE_PG_DUMP=/usr/pgsql-15/bin/pg_dump`).
+Restauration : `gunzip -c caisse_AAAAMMJJ_HHMMSS.sql.gz | psql -h localhost -U utilisateur base_vide`.
+
+### 9. Vérifier la configuration
+```bash
+php artisan caisse:diagnostic
+```
+Contrôle : mode production, débogage coupé, HTTPS, migrations, comptes de démo, ancienneté de la
+dernière sauvegarde, sessions de la veille non clôturées. Aucun ✗ ne doit rester.
+
 ### Mettre à jour plus tard
 ```bash
-cd ~/caisse-app
-git pull
-composer install --no-dev --optimize-autoloader
-php artisan migrate --force
-php artisan config:cache && php artisan route:cache && php artisan view:cache
+cd ~/caisse-app && bash deploy.sh
 ```
+Le script met le site en maintenance, récupère le code, **sauvegarde la base avant les migrations**,
+migre, reconstruit les caches, remet le site en ligne puis lance le diagnostic.
+
+### Clôture des sessions
+Une session d'un jour précédent encore ouverte **bloque la saisie** à partir de 04:00
+(`CAISSE_HEURE_BASCULE` dans `.env`). La tête de pont valide ou annule les opérations en attente,
+clôture la session, puis ouvre celle du jour.
 
 ---
 
@@ -97,4 +118,4 @@ php artisan key:generate
 php artisan migrate --seed   # comptes de démo : admin, tdp, tdp2, agent, consulter / test1234
 php artisan serve
 ```
-Tests : `php artisan test` (règles de caisse, verrous, droits par profil, pages).
+Tests : `php artisan test` (si SQLite manque : `php -d extension=pdo_sqlite -d extension=sqlite3 vendor/bin/phpunit`) (règles de caisse, verrous, droits par profil, pages).

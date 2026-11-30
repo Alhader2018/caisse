@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Exceptions\CaisseException;
 use App\Models\Operation;
+use App\Models\Pdv;
 use App\Services\CaisseService;
 use App\Support\Caisse;
 use App\Support\Context;
@@ -23,12 +24,30 @@ class OperationController extends Controller
     private function assertMontantConfirme(Request $request): void
     {
         $montant = Caisse::parseMontant($request->input('montant'));
-        if (!Caisse::isPetitMontant($montant)) {
-            return;
-        }
-        if (Caisse::parseMontant($request->input('montant_confirme')) !== $montant) {
+        $confirme = Caisse::parseMontant($request->input('montant_confirme')) === $montant;
+        if (Caisse::isPetitMontant($montant) && !$confirme) {
             throw new CaisseException('Montant de ' . Caisse::formatF($montant) . ' : ne s\'agit-il pas de '
                 . Caisse::formatF($montant * 1000) . ' ? Choisissez « × 1 000 » ou confirmez que le montant est exact.');
+        }
+        // Montant anormalement élevé (ex. « 2million 500 » lu 500 000 000 F)
+        if (Caisse::isMontantEleve($montant) && !$confirme) {
+            throw new CaisseException('Montant très élevé : ' . Caisse::formatF($montant) . '. Vérifiez le nombre de zéros, puis confirmez que le montant est exact.');
+        }
+    }
+
+    /**
+     * Numéro de PDV absent de l'annuaire : une faute de frappe créerait un faux PDV (et une fausse dette).
+     * Il doit être confirmé explicitement ; inutile si le numéro n'a pas changé lors d'une modification.
+     */
+    private function assertPdvConfirme(Request $request, ?string $numeroActuel = null): void
+    {
+        [$type] = array_pad(explode(':', (string) $request->input('tile', '')), 2, '');
+        $numero = Caisse::digits((string) $request->input('pdv_numero'), 20);
+        if (!Caisse::needsPdv($type) || strlen($numero) !== 8 || $numero === $numeroActuel || Pdv::whereKey($numero)->exists()) {
+            return;
+        }
+        if (Caisse::digits((string) $request->input('pdv_nouveau_confirme'), 20) !== $numero) {
+            throw new CaisseException('Le PDV ' . Caisse::formatPdv($numero) . " n'est pas dans l'annuaire : vérifiez le numéro, puis confirmez qu'il s'agit bien d'un nouveau PDV.");
         }
     }
 
@@ -44,7 +63,9 @@ class OperationController extends Controller
             'heure'          => $request->input('heure'),
             'reference_op'   => $request->input('reference_op'),
             'commentaire'    => $request->input('commentaire'),
-            'mirror_tdp_id'  => $request->boolean('mirror') ? (int) $request->input('mirror_tdp_id') : 0,
+            // Tête de pont destinataire choisie pour un « Envoi d'UV » : transfert lié (réception à accepter)
+            'mirror_tdp_id'  => (int) $request->input('mirror_tdp_id'),
+            'motif_modification' => $request->input('motif_modification'),
         ];
     }
 
@@ -56,6 +77,7 @@ class OperationController extends Controller
             throw new CaisseException('Aucune tête de pont sélectionnée.');
         }
         $this->assertMontantConfirme($request);
+        $this->assertPdvConfirme($request);
 
         // Anti double-enregistrement (connexion lente, double appui, renvoi du formulaire) :
         // chaque formulaire de saisie porte un identifiant unique, accepté une seule fois.
@@ -79,15 +101,11 @@ class OperationController extends Controller
         $msg = $user->isAgent()
             ? 'Opération enregistrée — en attente de validation par la tête de pont.'
             : 'Opération enregistrée : ' . Caisse::shortLabel($op->type_op) . ' · ' . $op->target() . ' · ' . Caisse::formatF($op->montant) . '.';
-        if ($res['mirror']) {
-            $msg .= ' Réception créditée chez la tête de pont destinataire.';
+        if ($res['mirror_message']) {
+            $msg .= ' ' . $res['mirror_message'];
         }
 
-        $redirect = redirect()->route('saisie')->with('success', $msg)->with('last_tile', $request->input('tile'));
-        if ($res['mirror_message']) {
-            $redirect->with('warning', $res['mirror_message']);
-        }
-        return $redirect;
+        return redirect()->route('saisie')->with('success', $msg)->with('last_tile', $request->input('tile'));
     }
 
     public function update(Request $request, Operation $operation)
@@ -96,6 +114,7 @@ class OperationController extends Controller
         if (Caisse::parseMontant($request->input('montant')) !== (int) $operation->montant) {
             $this->assertMontantConfirme($request);
         }
+        $this->assertPdvConfirme($request, $operation->pdv_numero);
         $this->caisse->updateOperation($request->user(), $operation, $this->payload($request));
         return redirect()->route('journal')->with('success', 'Opération modifiée.');
     }

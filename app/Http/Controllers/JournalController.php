@@ -79,13 +79,13 @@ class JournalController extends Controller
         return response()->streamDownload(function () use ($rows) {
             $out = fopen('php://output', 'w');
             fwrite($out, "\xEF\xBB\xBF");
-            fputcsv($out, ['Date', 'Heure', 'Statut', 'Opération', 'Règlement', 'PDV / compte', 'Responsable', 'Montant', 'Référence', 'Commentaire', 'Saisi par', 'Validé par', 'Motif annulation'], ';');
+            Caisse::csv($out, ['Date', 'Heure', 'Statut', 'Opération', 'Règlement', 'PDV / compte', 'Responsable', 'Montant', 'Référence', 'Commentaire', 'Saisi par', 'Validé par', 'Motif annulation']);
             foreach ($rows as $o) {
-                fputcsv($out, [
+                Caisse::csv($out, [
                     $o->journeeIso(), $o->heure, Caisse::OP_STATUTS[$o->statut]['label'] ?? $o->statut, $o->fullLabel(),
                     $o->reglementLabel(), $o->pdv_numero ?: $o->compte_libelle, $o->pdv?->responsable, $o->montant,
                     $o->reference_op, $o->commentaire, $o->createdBy?->nom, $o->validatedBy?->nom, $o->motif_annulation,
-                ], ';');
+                ]);
             }
             fclose($out);
         }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);

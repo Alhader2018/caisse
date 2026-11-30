@@ -71,9 +71,9 @@ class PdvAccountController extends Controller
             return response()->streamDownload(function () use ($rowsCsv) {
                 $out = fopen('php://output', 'w');
                 fwrite($out, "\xEF\xBB\xBF");
-                fputcsv($out, ['PDV', 'Responsable', 'Téléphone', 'Têtes de pont', 'UV reçues', 'Annulé', 'Payé espèces', 'Payé en UV', 'Reste dû', 'Dernier crédit', 'Dernier retour', 'Jours de retard', 'Non retourné'], ';');
+                Caisse::csv($out, ['PDV', 'Responsable', 'Téléphone', 'Têtes de pont', 'UV reçues', 'Annulé', 'Payé espèces', 'Payé en UV', 'Reste dû', 'Dernier crédit', 'Dernier retour', 'Jours de retard', 'Non retourné']);
                 foreach ($rowsCsv as $r) {
-                    fputcsv($out, [$r['pdv'], $r['responsable'], $r['telephone'], $r['tdp_names'], $r['uv_recues'], $r['annule'], $r['paye_especes'], $r['paye_uv'], $r['reste_du'], $r['last_credit_date'], $r['last_retour_date'], $r['days_overdue'], $r['never_returned'] ? 'oui' : 'non'], ';');
+                    Caisse::csv($out, [$r['pdv'], $r['responsable'], $r['telephone'], $r['tdp_names'], $r['uv_recues'], $r['annule'], $r['paye_especes'], $r['paye_uv'], $r['reste_du'], $r['last_credit_date'], $r['last_retour_date'], $r['days_overdue'], $r['never_returned'] ? 'oui' : 'non']);
                 }
                 fclose($out);
             }, $name, ['Content-Type' => 'text/csv; charset=UTF-8']);

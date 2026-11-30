@@ -58,6 +58,32 @@ final class Caisse
     public const PETIT_MONTANT_MIN = 100;
     public const PETIT_MONTANT_MAX = 25000;
 
+    /**
+     * Écrit une ligne CSV (séparateur « ; ») en neutralisant l'injection de formules :
+     * un texte commençant par = + - @ serait exécuté par Excel à l'ouverture.
+     */
+    public static function csv($out, array $row): void
+    {
+        $safe = array_map(function ($v) {
+            if (is_string($v) && $v !== '' && !is_numeric($v) && in_array($v[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+                return "'" . $v;
+            }
+            return $v;
+        }, $row);
+        fputcsv($out, $safe, ';');
+    }
+
+    /** Au-delà de ce montant (20 M F par défaut, CAISSE_MONTANT_ELEVE), une confirmation est exigée. */
+    public static function montantEleve(): int
+    {
+        return max(1, (int) config('caisse.montant_eleve', 20_000_000));
+    }
+
+    public static function isMontantEleve(?int $montant): bool
+    {
+        return $montant !== null && $montant >= self::montantEleve();
+    }
+
     public static function isPetitMontant(?int $montant): bool
     {
         return $montant !== null && $montant >= self::PETIT_MONTANT_MIN && $montant <= self::PETIT_MONTANT_MAX;

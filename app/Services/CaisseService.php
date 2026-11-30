@@ -45,6 +45,24 @@ class CaisseService
     }
 
     /**
+     * Session d'un jour précédent restée ouverte au-delà de l'heure de bascule (04:00 par défaut) :
+     * la saisie y est bloquée tant qu'elle n'est pas clôturée (sinon les opérations du jour
+     * seraient datées de la veille et les bilans faussés).
+     */
+    public function isStale(?SessionCaisse $s): bool
+    {
+        if (!$s || !$s->isOpen()) {
+            return false;
+        }
+        $bascule = (string) config('caisse.heure_bascule', '04:00');
+        if (!preg_match('/^\d{1,2}:\d{2}$/', $bascule)) {
+            $bascule = '04:00';
+        }
+        $limite = \Illuminate\Support\Carbon::parse($s->journeeIso() . ' ' . $bascule)->addDay();
+        return now()->greaterThanOrEqualTo($limite);
+    }
+
+    /**
      * Journée à présenter par défaut (Bilan, Journal).
      * Aujourd'hui sans session, alors que celle d'un jour précédent est encore ouverte : les opérations
      * en cours portent la date de cette session, c'est donc elle qu'il faut afficher.
@@ -138,6 +156,80 @@ class CaisseService
         }
         if ($dc < 0 && $avail['especes'] + $dc < 0) {
             throw new CaisseException('Solde espèces insuffisant : disponible ' . Caisse::formatF($avail['especes']) . ', demandé ' . Caisse::formatF(-$dc) . '.');
+        }
+    }
+
+    private function fmt(int $montant): string
+    {
+        return Caisse::formatF($montant);
+    }
+
+    /** Aucune opération sur une tête de pont désactivée. */
+    private function assertTdpActive(int $tdpId): void
+    {
+        if (!TeteDePont::where('id', $tdpId)->where('actif', true)->exists()) {
+            throw new CaisseException('Cette tête de pont est désactivée : aucune opération possible.');
+        }
+    }
+
+    /** Une référence opérateur ne peut être enregistrée qu'une fois (hors opérations annulées). */
+    private function assertReferenceUnique(string $reference, ?int $excludeOpId): void
+    {
+        $reference = trim($reference);
+        if ($reference === '') {
+            return;
+        }
+        $dup = Operation::with('teteDePont')
+            ->whereRaw('LOWER(reference_op) = ?', [mb_strtolower($reference)])
+            ->where('statut', '<>', 'annulee')
+            ->when($excludeOpId, fn ($q) => $q->where('id', '<>', $excludeOpId))
+            ->first();
+        if ($dup) {
+            throw new CaisseException("Doublon : la référence opérateur « {$reference} » est déjà enregistrée (opération #{$dup->id} du "
+                . $dup->journee->format('d/m/Y') . ' ' . $dup->heure . ', ' . $this->fmt((int) $dup->montant)
+                . ($dup->teteDePont ? ', ' . $dup->teteDePont->nom : '') . ').');
+        }
+    }
+
+    /**
+     * Dette restante d'un PDV (toutes têtes de pont) : crédits − annulations − paiements.
+     * Les paiements encore en attente de validation sont déduits pour éviter qu'une même dette soit encaissée deux fois.
+     */
+    public function pdvDebt(string $pdv, ?int $excludeOpId = null): int
+    {
+        $ops = Operation::where('pdv_numero', $pdv)
+            ->where(fn ($q) => $q->where('statut', 'validee')
+                ->orWhere(fn ($p) => $p->where('statut', 'en_attente')->where(fn ($t) => $t->where('type_op', 'reglement_especes')
+                    ->orWhere(fn ($r) => $r->where('type_op', 'retour_uv')->where('reglement', 'reglement_dette')))))
+            ->when($excludeOpId, fn ($q) => $q->where('id', '<>', $excludeOpId))
+            ->get(['type_op', 'reglement', 'montant', 'statut']);
+        $debt = 0;
+        foreach ($ops as $o) {
+            $m = (int) $o->montant;
+            $debt += match (true) {
+                $o->statut === 'validee' && $o->type_op === 'achat_uv' && $o->reglement === 'credit' => $m,
+                $o->statut === 'validee' && $o->type_op === 'annulation_uv' => -$m,
+                $o->type_op === 'reglement_especes', $o->type_op === 'retour_uv' && $o->reglement === 'reglement_dette' => -$m,
+                default => 0,
+            };
+        }
+        return $debt;
+    }
+
+    /** Un paiement de dette (espèces ou UV) ne peut pas dépasser ce que le PDV doit. */
+    private function assertDebtCovers(array $clean, ?int $excludeOpId): void
+    {
+        $isPayment = $clean['type_op'] === 'reglement_especes'
+            || ($clean['type_op'] === 'retour_uv' && $clean['reglement'] === 'reglement_dette');
+        if (!$isPayment || !$clean['pdv_numero']) {
+            return;
+        }
+        $debt = $this->pdvDebt($clean['pdv_numero'], $excludeOpId);
+        if ($clean['montant'] > $debt) {
+            $pdv = Caisse::formatPdv($clean['pdv_numero']);
+            throw new CaisseException($debt > 0
+                ? "Paiement trop élevé : le PDV {$pdv} ne doit que {$this->fmt($debt)} (paiements en attente déduits). Vérifiez le montant ou le numéro."
+                : "Le PDV {$pdv} n'a aucune dette à rembourser. Vérifiez le numéro, ou utilisez « Retour remboursé en espèces » / « Achat ».");
         }
     }
 
@@ -316,6 +408,7 @@ class CaisseService
     public function createOperation(User $user, int $tdpId, array $data): array
     {
         $this->assertTdpAccess($user, $tdpId);
+        $this->assertTdpActive($tdpId);
         $clean = $this->cleanOperationData($data);
 
         return DB::transaction(function () use ($user, $tdpId, $clean, $data) {
@@ -325,10 +418,36 @@ class CaisseService
                     ? "Aucune session ouverte sur votre tête de pont : attendez l'ouverture de la journée."
                     : "Aucune session ouverte : ouvrez la session du jour avant de saisir.");
             }
+            if ($this->isStale($open)) {
+                $j = \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y');
+                throw new CaisseException($user->isAgent()
+                    ? "Saisie bloquée : la session du {$j} n'a pas été clôturée par la tête de pont. Attendez la clôture et l'ouverture de la session du jour."
+                    : "Saisie bloquée : la session du {$j} est toujours ouverte. Validez ou annulez les opérations en attente, clôturez-la, puis ouvrez la session du jour.");
+            }
             $s = $this->lockSession($open->id);
 
             $statut = $user->isAgent() ? 'en_attente' : 'validee';
             $this->assertFunds($s, $clean['type_op'], $clean['reglement'], $clean['montant'], $user->isAgent(), null);
+            $this->assertReferenceUnique($clean['reference_op'], null);
+            $this->assertDebtCovers($clean, null);
+
+            // Transfert vers une autre tête de pont : vérifié avant toute écriture
+            $mirrorTdpId = $clean['type_op'] === 'envoi_uv' && $user->canManage() ? (int) ($data['mirror_tdp_id'] ?? 0) : 0;
+            $target = null;
+            $targetOpen = null;
+            if ($mirrorTdpId > 0) {
+                if ($mirrorTdpId === $tdpId) {
+                    throw new CaisseException('Transfert impossible vers votre propre tête de pont.');
+                }
+                $target = TeteDePont::where('actif', true)->find($mirrorTdpId);
+                if (!$target) {
+                    throw new CaisseException('Tête de pont destinataire introuvable ou désactivée.');
+                }
+                $targetOpen = $this->openSession($mirrorTdpId);
+                if (!$targetOpen || $this->isStale($targetOpen)) {
+                    throw new CaisseException("Transfert impossible pour le moment : « {$target->nom} » n'a pas de session ouverte aujourd'hui. Réessayez après son ouverture.");
+                }
+            }
 
             if ($clean['pdv_numero']) {
                 Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
@@ -348,57 +467,68 @@ class CaisseService
             AuditLog::record($user, $statut === 'validee' ? 'operation.validate' : 'operation.create', 'operation', $op->id,
                 $this->opSummary($op), ['statut' => $statut, 'montant' => $op->montant], $tdpId);
 
-            // Envoi d'UV vers une autre tête de pont : réception créée chez le destinataire si sa session est ouverte.
+            // Transfert : la réception est créée EN ATTENTE chez le destinataire, qui l'accepte ou la refuse.
+            // L'envoi et la réception sont liés : annuler l'un annule l'autre.
             $mirror = null;
-            $mirrorMessage = null;
-            $mirrorTdpId = (int) ($data['mirror_tdp_id'] ?? 0);
-            if ($clean['type_op'] === 'envoi_uv' && $mirrorTdpId > 0 && $mirrorTdpId !== $tdpId && $user->canManage()) {
-                $target = TeteDePont::find($mirrorTdpId);
-                $targetOpen = $target ? $this->openSession($mirrorTdpId) : null;
+            if ($target && $targetOpen) {
                 $source = TeteDePont::find($tdpId);
-                if ($target && $targetOpen) {
-                    $ts = $this->lockSession($targetOpen->id);
-                    $mirror = Operation::create([
-                        'tete_de_pont_id'   => $mirrorTdpId,
-                        'session_caisse_id' => $ts->id,
-                        'journee'           => $ts->journeeIso(),
-                        'heure'             => $op->heure,
-                        'type_op'           => 'appro_uv',
-                        'reglement'         => 'banque',
-                        'pdv_numero'        => null,
-                        'compte_libelle'    => $source ? $source->label() : '',
-                        'montant'           => $op->montant,
-                        'reference_op'      => $op->reference_op,
-                        'commentaire'       => 'Transfert reçu de ' . ($source ? $source->label() : 'une autre tête de pont'),
-                        'statut'            => 'validee',
-                        'created_by'        => $user->id,
-                        'validated_by'      => $user->id,
-                        'validated_at'      => now(),
-                    ]);
-                    AuditLog::record($user, 'operation.mirror', 'operation', $mirror->id, 'Réception automatique : ' . $this->opSummary($mirror), [], $mirrorTdpId);
-                } elseif ($target) {
-                    $mirrorMessage = "La réception n'a pas été créée chez {$target->nom} : sa session n'est pas ouverte. Elle devra la saisir elle-même.";
-                }
+                $ts = $this->lockSession($targetOpen->id);
+                $mirror = Operation::create([
+                    'tete_de_pont_id'   => $target->id,
+                    'session_caisse_id' => $ts->id,
+                    'journee'           => $ts->journeeIso(),
+                    'heure'             => $op->heure,
+                    'type_op'           => 'appro_uv',
+                    'reglement'         => 'banque',
+                    'pdv_numero'        => null,
+                    'compte_libelle'    => $source ? $source->label() : '',
+                    'montant'           => $op->montant,
+                    'reference_op'      => '',
+                    'commentaire'       => 'Transfert reçu de ' . ($source ? $source->label() : 'une autre tête de pont') . ' — à accepter',
+                    'statut'            => 'en_attente',
+                    'created_by'        => $user->id,
+                    'operation_liee_id' => $op->id,
+                ]);
+                $op->update(['operation_liee_id' => $mirror->id, 'compte_libelle' => $target->label()]);
+                AuditLog::record($user, 'operation.transfert', 'operation', $op->id,
+                    "Transfert de {$this->fmt($op->montant)} vers {$target->label()} (réception #{$mirror->id} à accepter)", [], $tdpId);
             }
 
-            return ['operation' => $op, 'mirror' => $mirror, 'mirror_message' => $mirrorMessage];
+            return [
+                'operation' => $op,
+                'mirror' => $mirror,
+                'mirror_message' => $mirror ? "Réception en attente d'acceptation par « {$target->nom} »." : null,
+            ];
         });
     }
 
     public function updateOperation(User $user, Operation $op, array $data): Operation
     {
         $this->assertTdpAccess($user, (int) $op->tete_de_pont_id);
+        $this->assertTdpActive((int) $op->tete_de_pont_id);
         $clean = $this->cleanOperationData($data);
+        $motif = trim((string) ($data['motif_modification'] ?? ''));
 
-        return DB::transaction(function () use ($user, $op, $clean) {
+        return DB::transaction(function () use ($user, $op, $clean, $motif) {
             $s = $this->lockSession((int) $op->session_caisse_id);
             $this->assertSessionEditable($s);
             $op->refresh();
-            if ($user->isAgent() && $op->statut !== 'en_attente') {
-                throw new CaisseException('Opération déjà traitée par la tête de pont : modification impossible.');
-            }
             if ($op->statut === 'annulee') {
                 throw new CaisseException('Une opération annulée ne peut plus être modifiée.');
+            }
+            if ($op->isTransfert()) {
+                throw new CaisseException("Transfert entre têtes de pont : il ne se modifie pas. Annulez-le (l'opération liée chez l'autre tête de pont est annulée aussi), puis refaites-le.");
+            }
+            if ($user->isAgent()) {
+                if ($op->statut !== 'en_attente') {
+                    throw new CaisseException('Opération déjà traitée par la tête de pont : modification impossible.');
+                }
+                if ((int) $op->created_by !== $user->id) {
+                    throw new CaisseException("Vous ne pouvez modifier que vos propres saisies. Demandez à la tête de pont de corriger l'opération.");
+                }
+            }
+            if ($op->statut === 'validee' && mb_strlen($motif) < 3) {
+                throw new CaisseException("Motif obligatoire : indiquez pourquoi vous modifiez une opération déjà validée (le ticket a pu être remis au client).");
             }
 
             $this->assertFunds($s, $clean['type_op'], $clean['reglement'], $clean['montant'], $op->statut === 'en_attente', $op->id);
@@ -410,13 +540,21 @@ class CaisseService
                     throw new CaisseException('Modification refusée : elle rendrait un solde négatif.');
                 }
             }
+            $this->assertReferenceUnique($clean['reference_op'], $op->id);
+            $this->assertDebtCovers($clean, $op->id);
             if ($clean['pdv_numero']) {
                 Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
             }
 
             $before = $this->opSummary($op);
-            $op->update(array_merge($clean, ['heure' => $clean['heure'] ?: $op->heure]));
-            AuditLog::record($user, 'operation.update', 'operation', $op->id, "Modification : {$before} → " . $this->opSummary($op), [], (int) $op->tete_de_pont_id);
+            $extra = ['heure' => $clean['heure'] ?: $op->heure];
+            if ($op->statut === 'validee') {
+                $extra['motif_modification'] = mb_substr($motif, 0, 1000);
+            }
+            $op->update(array_merge($clean, $extra));
+            AuditLog::record($user, 'operation.update', 'operation', $op->id,
+                "Modification : {$before} → " . $this->opSummary($op) . ($op->statut === 'validee' ? " — Motif : {$motif}" : ''),
+                [], (int) $op->tete_de_pont_id);
             return $op;
         });
     }
@@ -437,11 +575,16 @@ class CaisseService
             }
             $this->assertFunds($s, $op->type_op, $op->reglement, (int) $op->montant, false, $op->id);
             $op->update(['statut' => 'validee', 'validated_by' => $user->id, 'validated_at' => now()]);
-            AuditLog::record($user, 'operation.validate', 'operation', $op->id, $this->opSummary($op), [], (int) $op->tete_de_pont_id);
+            AuditLog::record($user, $op->isTransfert() ? 'operation.transfert_accepte' : 'operation.validate', 'operation', $op->id,
+                ($op->isTransfert() ? 'Transfert accepté : ' : '') . $this->opSummary($op), [], (int) $op->tete_de_pont_id);
             return $op;
         });
     }
 
+    /**
+     * Annulation (avec motif). Pour un transfert entre têtes de pont, l'opération liée est annulée en même temps :
+     * l'expéditeur annule l'envoi → la réception est annulée ; le destinataire refuse la réception → l'envoi est annulé.
+     */
     public function cancelOperation(User $user, Operation $op, string $motif): Operation
     {
         if (!$user->canManage()) {
@@ -454,7 +597,17 @@ class CaisseService
         }
 
         return DB::transaction(function () use ($user, $op, $motif) {
-            $s = $this->lockSession((int) $op->session_caisse_id);
+            $op->refresh();
+            $twin = $op->operation_liee_id ? Operation::with('teteDePont')->find($op->operation_liee_id) : null;
+
+            // Verrouillage des deux sessions concernées, toujours dans le même ordre (évite les blocages croisés)
+            $sessions = [];
+            $ids = array_values(array_unique(array_filter([(int) $op->session_caisse_id, (int) ($twin?->session_caisse_id)])));
+            sort($ids);
+            foreach ($ids as $id) {
+                $sessions[$id] = $this->lockSession($id);
+            }
+            $s = $sessions[(int) $op->session_caisse_id];
             $this->assertSessionEditable($s);
             $op->refresh();
             if ($op->statut === 'annulee') {
@@ -463,12 +616,39 @@ class CaisseService
             if ($op->statut === 'validee') {
                 $this->assertRemovalKeepsPositive($s, $op);
             }
+
+            $twinActive = $twin && $twin->statut !== 'annulee';
+            if ($twinActive) {
+                $ts = $sessions[(int) $twin->session_caisse_id];
+                $other = $twin->teteDePont?->nom ?? 'l\'autre tête de pont';
+                if (!$ts || !$ts->isOpen()) {
+                    throw new CaisseException("Annulation impossible : l'opération liée chez « {$other} » appartient à une journée clôturée. Corrigez par une nouvelle opération de part et d'autre.");
+                }
+                if ($twin->statut === 'validee') {
+                    $avail = $this->available($ts, false, $twin->id);
+                    if ($avail['especes'] < 0 || $avail['uv'] < 0) {
+                        throw new CaisseException("Annulation impossible : « {$other} » a déjà utilisé l'UV de ce transfert (son stock deviendrait négatif). Demandez-lui de renvoyer l'UV.");
+                    }
+                }
+            }
+
             $op->update(['statut' => 'annulee', 'motif_annulation' => $motif, 'validated_by' => $user->id, 'validated_at' => now()]);
             AuditLog::record($user, 'operation.cancel', 'operation', $op->id, $this->opSummary($op) . " — Motif : {$motif}", [], (int) $op->tete_de_pont_id);
+
+            if ($twinActive) {
+                $source = TeteDePont::find($op->tete_de_pont_id);
+                $why = ($op->type_op === 'appro_uv' ? 'Transfert refusé par ' : 'Transfert annulé par ') . ($source?->nom ?? 'l\'autre tête de pont') . " : {$motif}";
+                $twin->update(['statut' => 'annulee', 'motif_annulation' => mb_substr($why, 0, 1000), 'validated_by' => $user->id, 'validated_at' => now()]);
+                AuditLog::record($user, 'operation.cancel', 'operation', $twin->id, $this->opSummary($twin) . " — {$why}", [], (int) $twin->tete_de_pont_id);
+            }
             return $op;
         });
     }
 
+    /**
+     * Suppression : seulement une saisie EN ATTENTE, par la personne qui l'a faite.
+     * Une opération validée ne se supprime jamais : elle s'annule avec un motif (la trace reste au journal).
+     */
     public function deleteOperation(User $user, Operation $op): void
     {
         $this->assertTdpAccess($user, (int) $op->tete_de_pont_id);
@@ -477,11 +657,18 @@ class CaisseService
             $s = $this->lockSession((int) $op->session_caisse_id);
             $this->assertSessionEditable($s);
             $op->refresh();
-            if ($user->isAgent() && $op->statut !== 'en_attente') {
-                throw new CaisseException('Impossible de supprimer une opération déjà traitée.');
+            if ($op->statut !== 'en_attente') {
+                throw new CaisseException($user->isAgent()
+                    ? 'Impossible de supprimer une opération déjà traitée.'
+                    : 'Une opération validée ne se supprime pas : utilisez « Annuler » avec un motif (la trace reste visible au journal).');
             }
-            if ($op->statut === 'validee') {
-                $this->assertRemovalKeepsPositive($s, $op);
+            if ($op->isTransfert()) {
+                throw new CaisseException('Transfert entre têtes de pont : utilisez « Refuser » ou « Annuler » avec un motif.');
+            }
+            if ((int) $op->created_by !== $user->id) {
+                throw new CaisseException($user->isAgent()
+                    ? 'Vous ne pouvez supprimer que vos propres saisies.'
+                    : 'Saisie d\'un agent : utilisez « Annuler » avec un motif plutôt que de la supprimer.');
             }
             $summary = $this->opSummary($op);
             $op->delete();

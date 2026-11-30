@@ -39,10 +39,10 @@ class ReclamationController extends Controller
             return response()->streamDownload(function () use ($list) {
                 $out = fopen('php://output', 'w');
                 fwrite($out, "\xEF\xBB\xBF");
-                fputcsv($out, ['Dossier', 'Date', 'PDV', 'Contact', 'Catégorie', 'Montant déclaré', 'Montant opérateur', 'Écart', 'Référence', 'Statut', 'Description', 'Résolution'], ';');
+                Caisse::csv($out, ['Dossier', 'Date', 'PDV', 'Contact', 'Catégorie', 'Montant déclaré', 'Montant opérateur', 'Écart', 'Référence', 'Statut', 'Description', 'Résolution']);
                 foreach ($list as $r) {
-                    fputcsv($out, [$r->numero_dossier, $r->journee->format('Y-m-d'), $r->pdv_numero, $r->contact_nom, Caisse::REC_CATEGORIES[$r->categorie] ?? $r->categorie,
-                        $r->montant_declare, $r->montant_operateur, $r->ecart, $r->reference_op, Caisse::REC_STATUTS[$r->statut]['label'] ?? $r->statut, $r->description, $r->resolution_note], ';');
+                    Caisse::csv($out, [$r->numero_dossier, $r->journee->format('Y-m-d'), $r->pdv_numero, $r->contact_nom, Caisse::REC_CATEGORIES[$r->categorie] ?? $r->categorie,
+                        $r->montant_declare, $r->montant_operateur, $r->ecart, $r->reference_op, Caisse::REC_STATUTS[$r->statut]['label'] ?? $r->statut, $r->description, $r->resolution_note]);
                 }
                 fclose($out);
             }, 'reclamations.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);

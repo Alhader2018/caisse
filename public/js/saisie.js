@@ -18,7 +18,7 @@
   const compteInput = $('compteInput');
   const compteSelect = $('compteTdpSelect');
   const autoWrap = $('autoReceiveTdpWrap');
-  const autoCheck = $('autoReceiveTdpCheck');
+
 
   const fmt = (n) => Math.round(Math.abs(n)).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   const fcfa = (n, signed = false) => (n < 0 ? '−' : signed && n > 0 ? '+' : '') + fmt(n) + ' F';
@@ -26,6 +26,8 @@
   const digits = (s) => String(s || '').replace(/\D/g, '');
   const parseMontant = () => { const d = digits(montantInput.value); return d === '' ? null : parseInt(d, 10); };
   const fmtPdv = (d) => d.replace(/(\d{2})(?=\d)/g, '$1 ');
+  // Échappement HTML des données venant de la base ou d'un import (noms de PDV, de tête de pont…)
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const showGuard = (el, html, danger) => { el.innerHTML = html; el.className = 'inline-guard' + (danger ? ' guard-danger' : ''); };
   const hideGuard = (el) => { if (el) { el.innerHTML = ''; el.className = 'inline-guard hidden'; } };
 
@@ -34,6 +36,16 @@
   const [PETIT_MIN, PETIT_MAX] = D.petitMontant || [100, 25000];
   const needsThousandsChoice = (m) => m !== null && m >= PETIT_MIN && m <= PETIT_MAX
     && !(D.editingId && Number(D.editingMontant) === m); // modification sans changer le montant
+  // Montant anormalement élevé (erreur de zéros) : confirmation obligatoire aussi
+  const MONTANT_ELEVE = Number(D.montantEleve || 20000000);
+  const needsBigChoice = (m) => m !== null && m >= MONTANT_ELEVE && !(D.editingId && Number(D.editingMontant) === m);
+  const needsAmountChoice = (m) => needsThousandsChoice(m) || needsBigChoice(m);
+  const pdvNewInput = $('pdvNouveauConfirme');
+  const shake = (el) => {
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.add('guard-shake');
+    setTimeout(() => el.classList.remove('guard-shake'), 600);
+  };
 
   function deltas(type, reglement, m) {
     let c = 0, u = 0;
@@ -62,10 +74,12 @@
     if (!t.needs_pdv) {
       $('compteLabel').textContent = t.compte_label || 'Compte / origine';
       compteInput.placeholder = t.compte_placeholder || 'Opérateur / Banque';
-      const tdpCapable = t.type_op === 'envoi_uv' || t.type_op === 'appro_uv';
+      // Seul un « Envoi d'UV » par la tête de pont peut viser une autre tête de pont (transfert lié) ;
+      // les réceptions venant d'une tête de pont arrivent d'elles-mêmes, à accepter dans « Opérations ».
+      const tdpCapable = t.type_op === 'envoi_uv' && !D.isAgent;
       compteSelect.classList.toggle('hidden', !tdpCapable || compteSelect.options.length <= 1);
       if (!tdpCapable) compteSelect.value = '';
-      $('compteHelper').textContent = t.type_op === 'envoi_uv' ? 'Transfert sortant (hors vente PDV)' : t.type_op === 'appro_uv' ? 'Approvisionnement du stock' : 'Opération hors PDV';
+      $('compteHelper').textContent = t.type_op === 'envoi_uv' ? 'Transfert sortant (hors vente PDV)' : t.type_op === 'appro_uv' ? 'Approvisionnement (opérateur, banque). Un envoi d’une tête de pont arrive tout seul dans « Opérations ».' : 'Opération hors PDV';
     }
     syncCompteSelect();
     refresh();
@@ -80,10 +94,10 @@
     if (opt && opt.value) compteInput.value = opt.dataset.label || opt.textContent;
     compteInput.classList.toggle('hidden', Boolean(opt && opt.value));
     if (autoWrap) {
+      // Envoi vers une tête de pont : transfert lié, que le destinataire devra accepter
       const show = t && t.type_op === 'envoi_uv' && Boolean(opt && opt.value);
       autoWrap.classList.toggle('hidden', !show);
-      if (!show && autoCheck) autoCheck.checked = false;
-      if (show && autoCheck) autoCheck.checked = true;
+      if (show) autoWrap.querySelector('[data-dest]').textContent = opt.textContent;
     }
   }
   compteSelect?.addEventListener('change', () => {
@@ -154,6 +168,15 @@
         refresh();
         montantInput.focus();
       });
+    } else if (needsBigChoice(m)) {
+      if (confirmInput.value !== '' && Number(confirmInput.value) === m) {
+        showGuard(thousands, `<span>✓ Montant élevé de <strong>${fcfa(m)}</strong> confirmé comme exact.</span>`);
+      } else {
+        showGuard(thousands,
+          `<span><strong>Montant très élevé :</strong> ${fcfa(m)}. Vérifiez le nombre de zéros (« 2 million 500 » = 2 500 000 F).</span>`
+          + `<button type="button" id="keepAmountBtn" class="guard-sec">Le montant est exact : ${fcfa(m)}</button>`, true);
+        $('keepAmountBtn').addEventListener('click', () => { confirmInput.value = String(m); refresh(); });
+      }
     } else {
       hideGuard(thousands);
     }
@@ -220,25 +243,31 @@
     const tdpHit = (D.tdpNumbers || []).find((t) => t.numero === d);
     if (tdpHit) {
       pdvHint.textContent = '';
-      showGuard(pdvGuard, `<span>Ce numéro est celui de la tête de pont <strong>${tdpHit.nom}</strong> : utilisez « Envoi d'UV » ou « Réception d'UV ».</span>`, true);
+      showGuard(pdvGuard, `<span>Ce numéro est celui de la tête de pont <strong>${esc(tdpHit.nom)}</strong> : utilisez « Envoi d'UV » ou « Réception d'UV ».</span>`, true);
       pdvInput.classList.add('input-invalid');
       return;
     }
     await loadPdvs();
     if (Object.prototype.hasOwnProperty.call(pdvMap, d)) {
       pdvHint.textContent = pdvMap[d] ? pdvMap[d] : 'PDV répertorié (sans nom)';
-    } else {
-      pdvHint.textContent = 'Nouveau PDV : il sera ajouté à l\'annuaire.';
+    } else if (D.editingPdv === d || pdvNewInput.value === d) {
+      pdvHint.textContent = D.editingPdv === d ? 'PDV de l\'opération modifiée.' : '✓ Nouveau PDV confirmé : il sera ajouté à l\'annuaire.';
       pdvHint.className = 'field-helper muted';
+    } else {
+      // Numéro inconnu : faute de frappe probable → confirmation obligatoire (sinon faux PDV et fausse dette)
+      pdvHint.textContent = '';
       const near = nearPdv(d);
-      if (near) {
-        showGuard(pdvGuard, `<span>Vouliez-vous dire <strong>${fmtPdv(near)}</strong>${pdvMap[near] ? ` (${pdvMap[near]})` : ''} ? 1 chiffre d'écart.</span><button type="button" id="usePdvSuggest">Utiliser</button>`);
-        $('usePdvSuggest').addEventListener('click', () => { pdvInput.value = fmtPdv(near); pdvCheck(); });
-      }
+      const nearHtml = near
+        ? ` Vouliez-vous dire <strong>${fmtPdv(near)}</strong>${pdvMap[near] ? ` (${esc(pdvMap[near])})` : ''} ? <button type="button" id="usePdvSuggest" class="guard-main">Utiliser ${fmtPdv(near)}</button>`
+        : '';
+      showGuard(pdvGuard, `<span><strong>PDV inconnu :</strong> ${fmtPdv(d)} n'est pas dans l'annuaire.${nearHtml}</span>`
+        + `<button type="button" id="confirmNewPdv" class="guard-sec">Oui, c'est un nouveau PDV</button>`, true);
+      $('usePdvSuggest')?.addEventListener('click', () => { pdvInput.value = fmtPdv(near); pdvCheck(); });
+      $('confirmNewPdv').addEventListener('click', () => { pdvNewInput.value = d; pdvCheck(); });
     }
     const debt = (D.debts || {})[d];
     if (debt) {
-      showGuard(pdvDebt, `<span>Dette non soldée : <strong>${fcfa(debt.reste_du)}</strong> · ${debt.never_returned ? 'aucun paiement depuis le dernier crédit' : `dernier paiement le ${debt.last_retour_date || '—'}`} · retard ${debt.days_overdue} j</span>`, debt.days_overdue >= 3);
+      showGuard(pdvDebt, `<span>Dette non soldée : <strong>${fcfa(debt.reste_du)}</strong> · ${debt.never_returned ? 'aucun paiement depuis le dernier crédit' : `dernier paiement le ${esc(debt.last_retour_date || '—')}`} · retard ${debt.days_overdue} j</span>`, debt.days_overdue >= 3);
     }
   }
   pdvInput.addEventListener('input', pdvCheck);
@@ -267,15 +296,22 @@
     const t = tile();
     const m = parseMontant();
 
-    // Petit montant non confirmé : on bloque et on montre le choix à faire
-    if (needsThousandsChoice(m) && Number(confirmInput.value) !== m) {
+    // Montant suspect (trop petit ou trop grand) non confirmé : on bloque et on montre le choix à faire
+    if (needsAmountChoice(m) && Number(confirmInput.value) !== m) {
       e.preventDefault();
       refresh();
-      thousands.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      thousands.classList.add('guard-shake');
-      setTimeout(() => thousands.classList.remove('guard-shake'), 600);
-      $('applyThousandsBtn')?.focus();
-      if (window.showToast) window.showToast(`Montant de ${fcfa(m)} : choisissez « × 1 000 » ou confirmez qu'il est exact.`, 'error');
+      shake(thousands);
+      ($('applyThousandsBtn') || $('keepAmountBtn'))?.focus();
+      if (window.showToast) window.showToast(`Montant de ${fcfa(m)} : vérifiez-le et confirmez-le avant d'enregistrer.`, 'error');
+      return;
+    }
+    // Numéro de PDV inconnu non confirmé
+    const dPdv = t && t.needs_pdv ? digits(pdvInput.value) : '';
+    if (dPdv.length === 8 && pdvMap && !Object.prototype.hasOwnProperty.call(pdvMap, dPdv) && pdvNewInput.value !== dPdv && D.editingPdv !== dPdv) {
+      e.preventDefault();
+      pdvCheck();
+      shake(pdvGuard);
+      if (window.showToast) window.showToast(`PDV ${fmtPdv(dPdv)} inconnu : corrigez le numéro ou confirmez le nouveau PDV.`, 'error');
       return;
     }
     const d = t && t.needs_pdv ? digits(pdvInput.value) : '';

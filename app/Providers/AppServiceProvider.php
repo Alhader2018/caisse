@@ -51,6 +51,7 @@ class AppServiceProvider extends ServiceProvider
                 'ctxTdp' => $tdp,
                 'ctxJournee' => Context::journee($user),
                 'ctxOpen' => $open,
+                'ctxStale' => app(CaisseService::class)->isStale($open),
                 'ctxTodaySession' => $todaySession,
                 'navTabs' => $tabs,
             ]);

@@ -7,7 +7,8 @@
     $tiles = Caisse::TILES;
     $sel = $prefill['tile'];
     $selTile = $tiles[$sel] ?? $tiles['achat_uv:especes'];
-    $locked = !$session;
+    // Session de la veille non clôturée : nouvelle saisie impossible (la modification d'une opération reste permise)
+    $locked = !$session || ($stale && !$editing);
     $quickLabels = [100000 => '100 000', 200000 => '200 000', 250000 => '250 000', 300000 => '300 000', 500000 => '500 000', 700000 => '700 000',
         1000000 => '1 M', 1500000 => '1,5 M', 2000000 => '2 M', 3000000 => '3 M', 5000000 => '5 M', 10000000 => '10 M'];
 @endphp
@@ -51,6 +52,16 @@
             @unless ($editing)<input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">@endunless
             {{-- Montant entre 100 et 25 000 F confirmé explicitement (garde-fou « montant en milliers ») --}}
             <input type="hidden" name="montant_confirme" id="montantConfirme" value="">
+            {{-- Numéro de PDV absent de l'annuaire confirmé explicitement (évite les faux PDV) --}}
+            <input type="hidden" name="pdv_nouveau_confirme" id="pdvNouveauConfirme" value="">
+
+            @if ($editing && $editing->statut === 'validee')
+                <div class="edit-motif-box">
+                    <label for="motifModification"><strong>Motif de la modification (obligatoire)</strong> — cette opération est déjà validée et son ticket a pu être remis.</label>
+                    <input id="motifModification" name="motif_modification" type="text" maxlength="1000" required minlength="3"
+                           placeholder="Ex. erreur de montant constatée avec le PDV" value="{{ old('motif_modification') }}">
+                </div>
+            @endif
 
             <fieldset style="border:0;padding:0;margin:0;min-width:0" @disabled($locked)>
                 @foreach ([1, 2] as $row)
@@ -91,10 +102,10 @@
                         <input id="compteInput" class="big-input" name="compte_libelle" type="text" placeholder="{{ $selTile['compte_placeholder'] ?? 'Opérateur / Banque' }}"
                                value="{{ old('compte_libelle', $prefill['compte_libelle']) }}">
                         @if (!$user->isAgent() && !$editing)
-                            <label id="autoReceiveTdpWrap" class="checkbox-row hidden" style="margin-top:6px;font-size:12.5px">
-                                <input id="autoReceiveTdpCheck" type="checkbox" name="mirror" value="1">
-                                <span>Créer aussi la réception d'UV chez cette tête de pont</span>
-                            </label>
+                            <div id="autoReceiveTdpWrap" class="transfert-note hidden">
+                                <strong>Transfert vers <span data-dest></span></strong>
+                                <span>La réception sera créée chez elle <strong>en attente</strong> : elle devra l'accepter. Si elle refuse, votre envoi est annulé automatiquement.</span>
+                            </div>
                         @endif
                         <div id="compteHelper" class="field-helper muted">Opération hors PDV</div>
                     </div>
@@ -151,5 +162,5 @@
 
 @push('scripts')
 <script>window.SAISIE = @json($clientData);</script>
-<script src="{{ asset('js/saisie.js') }}?v=33" defer></script>
+<script src="{{ asset('js/saisie.js') }}?v=35" defer></script>
 @endpush
