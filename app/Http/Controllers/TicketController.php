@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\AuditLog;
 use App\Models\Operation;
+use App\Models\TeteDePont;
 use App\Support\Context;
+use App\Support\EscPosTicket;
 use Illuminate\Http\Request;
 
 /**
@@ -15,7 +17,13 @@ class TicketController extends Controller
 {
     public function settings(Request $request)
     {
-        return view('admin.ticket', ['tdp' => Context::tdp($request->user())]);
+        // Agent Windows d'impression directe (compilé par agent/build.ps1), s'il est publié
+        $exe = public_path('telechargements/CaisseUVPrint.exe');
+
+        return view('admin.ticket', [
+            'tdp'      => Context::tdp($request->user()),
+            'agentExe' => is_file($exe) ? asset('telechargements/CaisseUVPrint.exe') . '?v=' . filemtime($exe) : null,
+        ]);
     }
 
     public function updateSettings(Request $request)
@@ -24,10 +32,15 @@ class TicketController extends Controller
         $tdp = Context::tdp($user);
         abort_unless($tdp && $user->canAccessTdp($tdp->id), 403);
 
-        $data = $request->validate(['ticket_pied' => ['nullable', 'string', 'max:160']]);
+        $data = $request->validate([
+            'ticket_pied'    => ['nullable', 'string', 'max:160'],
+            'ticket_largeur' => ['nullable', 'integer', 'in:32,42,48'],
+        ]);
         $tdp->update([
-            'ticket_auto' => $request->boolean('ticket_auto'),
-            'ticket_pied' => trim((string) ($data['ticket_pied'] ?? '')),
+            'ticket_auto'    => $request->boolean('ticket_auto'),
+            'ticket_pied'    => trim((string) ($data['ticket_pied'] ?? '')),
+            'ticket_largeur' => (int) ($data['ticket_largeur'] ?? 48),
+            'ticket_tiroir'  => $request->boolean('ticket_tiroir'),
         ]);
         AuditLog::record($user, 'tdp.ticket', 'tdp', $tdp->id,
             'Ticket après validation : ' . ($tdp->ticket_auto ? 'activé' : 'désactivé'), [], $tdp->id);
@@ -41,6 +54,10 @@ class TicketController extends Controller
     {
         abort_unless($request->user()->canAccessTdp((int) $operation->tete_de_pont_id), 403);
         $operation->load(['teteDePont', 'pdv', 'createdBy', 'validatedBy']);
+
+        if ($request->query('format') === 'escpos') {
+            return $this->escpos($operation, $operation->teteDePont);
+        }
 
         return view('operations.ticket', [
             'op'   => $operation,
@@ -65,6 +82,22 @@ class TicketController extends Controller
         $op->setRelation('createdBy', $request->user());
         $op->setRelation('pdv', null);
 
+        if ($request->query('format') === 'escpos') {
+            return $this->escpos($op, $tdp, true);
+        }
+
         return view('operations.ticket', ['op' => $op, 'tdp' => $tdp, 'auto' => true, 'essai' => true]);
+    }
+
+    /**
+     * Ticket au format ESC/POS (base64) que la page transmet à l'agent « Caisse UV Print »
+     * du poste de caisse, pour une impression directe sans fenêtre.
+     */
+    private function escpos(Operation $op, ?TeteDePont $tdp, bool $essai = false)
+    {
+        return response()->json([
+            'ok'   => true,
+            'data' => base64_encode(EscPosTicket::forOperation($op, $tdp, $essai)),
+        ]);
     }
 }

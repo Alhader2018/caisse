@@ -2654,3 +2654,14 @@ button.btn-link, a.btn-link { font: inherit; }
 .vcard-transfert-note { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--info-soft, #e8efff); color: var(--info, #1d4ed8); font-size: 12.5px; font-weight: 700; }
 .transfert-sub { color: var(--info, #1d4ed8) !important; font-weight: 700; }
 .vcard-cancel-validated { color: var(--danger, #c62828); border-color: currentColor; }
+
+/* Paramètres → Ticket : agent d'impression directe « Caisse UV Print » */
+.ticket-agent { margin-top: 16px; max-width: 720px; padding: 12px 14px; border: 1px solid var(--line, #ddd); border-radius: 8px; }
+.ticket-agent[data-state="on"] { border-color: var(--ok, #1a7f37); }
+.ticket-agent-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ticket-agent-badge { font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: var(--surface-subtle, #f2f2f2); color: var(--muted, #555); }
+.ticket-agent[data-state="on"] .ticket-agent-badge { background: var(--ok-soft, #e8f5ec); color: var(--ok, #1a7f37); }
+.ticket-agent-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 20px; margin-top: 10px; }
+.ticket-agent-fields .field { margin: 0; min-width: 240px; }
+.ticket-check { display: flex; align-items: center; gap: 8px; font-size: 14px; min-height: 38px; }
+.ticket-check input { width: 18px; height: 18px; accent-color: var(--ok, #1a7f37); }

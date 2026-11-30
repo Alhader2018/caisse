@@ -1,0 +1,205 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Operation;
+use App\Models\TeteDePont;
+
+/**
+ * Ticket de caisse au format ESC/POS (commandes natives des imprimantes ticket).
+ * Envoyé tel quel à l'imprimante par l'agent « Caisse UV Print » installé sur le poste de caisse :
+ * pas de fenêtre d'impression, coupe du papier et ouverture du tiroir-caisse possibles.
+ *
+ * Même contenu que la version HTML (resources/views/operations/ticket.blade.php).
+ */
+class EscPosTicket
+{
+    private const ESC = "\x1B";
+    private const GS = "\x1D";
+
+    private string $buf = '';
+
+    public function __construct(private int $cols = 48) {}
+
+    public static function forOperation(Operation $op, ?TeteDePont $tdp, bool $essai = false): string
+    {
+        $t = new self(in_array((int) $tdp?->ticket_largeur, [32, 42, 48], true) ? (int) $tdp->ticket_largeur : 48);
+        $statut = ['validee' => 'VALIDÉE', 'en_attente' => 'EN ATTENTE', 'annulee' => 'ANNULÉE'][$op->statut] ?? mb_strtoupper((string) $op->statut);
+        $valide = $op->validated_at ?? $op->updated_at ?? now();
+
+        $t->raw(self::ESC . '@')            // initialisation
+          ->raw(self::ESC . "t\x02");       // jeu de caractères PC850 (accents français)
+
+        $t->align('c')->bold(true)->size(2, 2)->wrap(mb_strtoupper($tdp?->nom ?? 'Caisse UV'))->size(1, 1)->bold(false);
+        $sub = trim(($tdp?->code ?? '') . ($tdp?->numero ? ' · N° ' . fpdv($tdp->numero) : ''));
+        if ($sub !== '') {
+            $t->wrap($sub);
+        }
+        $t->rule('=')->bold(true)->line($essai ? "TICKET D'ESSAI" : 'TICKET DE VALIDATION')->bold(false)->rule('=');
+
+        $t->align('l')
+          ->row('N° opération', $essai ? '-' : str_pad((string) $op->id, 6, '0', STR_PAD_LEFT))
+          ->row('Journée', (string) $op->journee?->format('d/m/Y'))
+          ->row('Heure saisie', $op->heure ?: '-')
+          ->row('Validée le', $valide->format('d/m/Y H:i'))
+          ->rule('-');
+
+        $t->bold(true)->wrap($op->fullLabel())->bold(false);
+        if ($op->pdv_numero) {
+            $t->row('PDV', fpdv($op->pdv_numero));
+            if ($op->pdv?->responsable) {
+                $t->row('Responsable', $op->pdv->responsable);
+            }
+        } else {
+            $t->row('Compte', $op->compte_libelle ?: '-');
+        }
+        $t->row('Règlement', $op->reglementLabel());
+        if ($op->reference_op) {
+            $t->row('Réf. opérateur', $op->reference_op);
+        }
+        $t->rule('-');
+
+        $t->align('c')->line('MONTANT')->bold(true)->size(2, 2)->line(fcfa($op->montant))->size(1, 1)
+          ->line('[ ' . $statut . ' ]')->bold(false);
+        if ($op->statut === 'annulee' && $op->motif_annulation) {
+            $t->wrap('Motif : ' . $op->motif_annulation);
+        }
+        $t->align('l')->rule('-');
+
+        if ($op->createdBy) {
+            $t->row('Saisi par', $op->createdBy->nom);
+        }
+        if ($op->validatedBy) {
+            $t->row('Validé par', $op->validatedBy->nom);
+        }
+        if ($op->commentaire) {
+            $t->wrap($op->commentaire);
+        }
+
+        $t->feed(1)->align('c');
+        if ($tdp?->ticket_pied) {
+            $t->bold(true)->wrap($tdp->ticket_pied)->bold(false);
+        }
+        $t->wrap('Caisse UV · imprimé le ' . now()->format('d/m/Y H:i'));
+
+        $t->feed(4)->raw(self::GS . "V\x42\x00");   // avance puis coupe partielle
+        if ($tdp?->ticket_tiroir) {
+            $t->raw(self::ESC . "p\x00\x19\xFA");     // impulsion d'ouverture du tiroir-caisse (broche 2)
+        }
+
+        return $t->buf;
+    }
+
+    /* ---------- Briques de mise en page ---------- */
+
+    private function raw(string $bytes): static
+    {
+        $this->buf .= $bytes;
+        return $this;
+    }
+
+    private function align(string $a): static
+    {
+        return $this->raw(self::ESC . 'a' . chr(['l' => 0, 'c' => 1, 'r' => 2][$a]));
+    }
+
+    private function bold(bool $on): static
+    {
+        return $this->raw(self::ESC . 'E' . chr($on ? 1 : 0));
+    }
+
+    private int $wide = 1;
+
+    private function size(int $w, int $h): static
+    {
+        $this->wide = $w;
+        return $this->raw(self::GS . '!' . chr((($w - 1) << 4) | ($h - 1)));
+    }
+
+    private function feed(int $n): static
+    {
+        return $this->raw(str_repeat("\n", $n));
+    }
+
+    private function line(string $text): static
+    {
+        return $this->raw(self::encode($text) . "\n");
+    }
+
+    /** Texte long coupé aux mots selon la largeur du papier (et de la police). */
+    private function wrap(string $text): static
+    {
+        $width = intdiv($this->cols, $this->wide);
+        foreach (self::wrapText(self::clean($text), $width) as $l) {
+            $this->line($l);
+        }
+        return $this;
+    }
+
+    private function rule(string $ch): static
+    {
+        return $this->line(str_repeat($ch, $this->cols));
+    }
+
+    /** « Libellé ........ valeur » : la valeur passe à la ligne suivante si elle est trop longue. */
+    private function row(string $label, string $value): static
+    {
+        $label = self::clean($label);
+        $value = self::clean($value);
+        $space = $this->cols - mb_strlen($label) - mb_strlen($value);
+        if ($space >= 1) {
+            return $this->line($label . str_repeat(' ', $space) . $value);
+        }
+        $this->line($label);
+        foreach (self::wrapText($value, $this->cols) as $l) {
+            $this->line(str_pad('', $this->cols - mb_strlen($l)) . $l);
+        }
+        return $this;
+    }
+
+    /** @return string[] */
+    private static function wrapText(string $text, int $width): array
+    {
+        $out = [];
+        foreach (preg_split('/\R/u', $text) as $para) {
+            $cur = '';
+            foreach (preg_split('/\s+/u', trim($para)) as $word) {
+                while (mb_strlen($word) > $width) {           // mot plus long que la ligne
+                    if ($cur !== '') { $out[] = $cur; $cur = ''; }
+                    $out[] = mb_substr($word, 0, $width);
+                    $word = mb_substr($word, $width);
+                }
+                if ($cur === '') {
+                    $cur = $word;
+                } elseif (mb_strlen($cur) + 1 + mb_strlen($word) <= $width) {
+                    $cur .= ' ' . $word;
+                } else {
+                    $out[] = $cur;
+                    $cur = $word;
+                }
+            }
+            $out[] = $cur;
+        }
+        return $out;
+    }
+
+    /** Caractères typographiques absents des imprimantes ticket → équivalents simples. */
+    private static function clean(string $s): string
+    {
+        $s = strtr($s, [
+            "\u{202F}" => ' ', "\u{00A0}" => ' ', '−' => '-', '—' => '-', '–' => '-',
+            '’' => "'", '‘' => "'", '“' => '"', '”' => '"', '…' => '...', '€' => 'EUR', "\t" => ' ',
+        ]);
+        // Aucun caractère de contrôle venu d'une saisie ne doit atteindre l'imprimante (sauf retour à la ligne)
+        return preg_replace('/[\x00-\x09\x0B-\x1F\x7F]/u', '', $s) ?? '';
+    }
+
+    private static function encode(string $s): string
+    {
+        $prev = mb_substitute_character();
+        mb_substitute_character(0x3F);   // « ? » pour un caractère introuvable
+        $out = mb_convert_encoding(self::clean($s), 'CP850', 'UTF-8');
+        mb_substitute_character($prev);
+        return $out;
+    }
+}

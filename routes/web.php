@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AccountController;
 use App\Http\Controllers\Admin\AuditController;
+use App\Http\Controllers\Admin\FormationController;
 use App\Http\Controllers\Admin\PdvController;
 use App\Http\Controllers\Admin\PortefeuilleController;
 use App\Http\Controllers\Admin\SauvegardeController;
@@ -103,6 +104,10 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::get('/sauvegardes', [SauvegardeController::class, 'index'])->name('sauvegardes');
         Route::post('/sauvegardes', [SauvegardeController::class, 'store'])->middleware('throttle:6,1')->name('sauvegardes.store');
         Route::get('/sauvegardes/{nom}', [SauvegardeController::class, 'download'])->where('nom', 'caisse_[0-9_]+\.(sql|sqlite|jsonl)\.gz')->name('sauvegardes.download');
+
+        // Données de formation : purge des saisies d'essai avant le passage en réel
+        Route::get('/donnees-formation', [FormationController::class, 'index'])->name('formation');
+        Route::post('/donnees-formation/purge', [FormationController::class, 'purge'])->middleware('throttle:3,1')->name('formation.purge');
 
         // Annuaire PDV et portefeuilles : données communes à toutes les têtes de pont → administrateur uniquement
         Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');

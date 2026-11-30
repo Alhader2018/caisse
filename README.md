@@ -107,6 +107,12 @@ Une session d'un jour précédent encore ouverte **bloque la saisie** à partir 
 (`CAISSE_HEURE_BASCULE` dans `.env`). La tête de pont valide ou annule les opérations en attente,
 clôture la session, puis ouvre celle du jour.
 
+### Imprimante ticket (agent « Caisse UV Print »)
+Pour imprimer les tickets **sans fenêtre d'impression** (avec coupe du papier et tiroir-caisse),
+installez sur chaque poste de caisse l'agent Windows téléchargeable dans
+Paramètres → Ticket de caisse. Sans agent, la caisse utilise l'impression du navigateur.
+Détails, sécurité et compilation : [agent/README.md](agent/README.md).
+
 ---
 
 ## Développement local

@@ -20,6 +20,7 @@
         <a class="tab-btn {{ request()->routeIs('admin.users*') ? 'active' : '' }}" href="{{ route('admin.users') }}">Utilisateurs</a>
         <a class="tab-btn {{ request()->routeIs('admin.audit*') ? 'active' : '' }}" href="{{ route('admin.audit') }}">Traces / Audit</a>
         <a class="tab-btn {{ request()->routeIs('admin.sauvegardes*') ? 'active' : '' }}" href="{{ route('admin.sauvegardes') }}">Sauvegardes</a>
+        <a class="tab-btn {{ request()->routeIs('admin.formation*') ? 'active' : '' }}" href="{{ route('admin.formation') }}">Données de formation</a>
     @endif
     <a class="tab-btn {{ request()->routeIs('account.password*') ? 'active' : '' }}" href="{{ route('account.password') }}">Mon mot de passe</a>
 </div>

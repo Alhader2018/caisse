@@ -157,6 +157,36 @@ class CaisseTest extends TestCase
         $this->assertSame(200000, $op->fresh()->montant);
     }
 
+    public function test_ticket_escpos_pour_l_agent_d_impression(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->tdp, 'achat_uv:credit', 200000, '76000001', ['commentaire' => "Note\x1B@ piégée"]);
+        $op = Operation::firstOrFail();
+
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), ['ticket_largeur' => '32', 'ticket_tiroir' => '1'])->assertRedirect();
+        $this->t1->refresh();
+        $this->assertSame(32, $this->t1->ticket_largeur);
+        $this->assertTrue($this->t1->ticket_tiroir);
+        $this->actingAs($this->tdp)->put(route('admin.ticket.update'), ['ticket_largeur' => '50'])->assertSessionHasErrors('ticket_largeur');
+
+        $j = $this->actingAs($this->tdp)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->assertOk()->json();
+        $bin = base64_decode($j['data'], true);
+        $this->assertStringStartsWith("\x1B@\x1Bt\x02", $bin);        // initialisation + PC850
+        $this->assertStringContainsString("\x1DV\x42\x00", $bin);      // coupe
+        $this->assertStringEndsWith("\x1Bp\x00\x19\xFA", $bin);         // tiroir-caisse
+        $this->assertStringContainsString(mb_convert_encoding('N° opération', 'CP850', 'UTF-8'), $bin);
+        $this->assertStringContainsString('200 000 F', $bin);
+        $this->assertStringNotContainsString("Note\x1B@", $bin);        // pas de commande glissée par une saisie
+        foreach (explode("\n", $bin) as $line) {                        // aucune ligne plus large que le papier
+            $plain = preg_replace('/\x1B(@|[taE!].)|\x1D(!.|V..)|\x1Bp.../s', '', $line);
+            $this->assertLessThanOrEqual(32, strlen($plain), $plain);
+        }
+
+        // Une autre tête de pont n'y a pas accès ; ticket d'essai disponible
+        $this->actingAs($this->tdp2)->getJson(route('operations.ticket', [$op, 'format' => 'escpos']))->assertForbidden();
+        $this->actingAs($this->tdp)->getJson(route('admin.ticket.test', ['format' => 'escpos']))->assertOk()->assertJsonPath('ok', true);
+    }
+
     public function test_soldes_insuffisants_refuses_y_compris_avec_les_attentes_de_l_agent(): void
     {
         $this->open($this->tdp, 100000, 300000);
@@ -524,6 +554,66 @@ class CaisseTest extends TestCase
         $page->assertSee('Saisies validées par leur auteur');
         // Seule l'opération au-dessus du seuil (5 M F) est signalée
         $page->assertViewHas('autoValidees', fn ($ops) => $ops->count() === 1 && $ops->first()->pdv_numero === '76000001');
+    }
+
+    public function test_purge_des_donnees_de_formation(): void
+    {
+        $dir = sys_get_temp_dir() . '/caisse_test_formation_' . uniqid();
+        config(['caisse.sauvegarde.dossier' => $dir]);
+
+        // Données d'essai : sessions, opérations (dont transfert lié et opération supprimée), réclamation, PDV auto, traces
+        $this->open($this->tdp, 0, 500000);
+        $this->open($this->tdp2, 0, 0);
+        $this->op($this->tdp, 'achat_uv:especes', 50000, '76000099');
+        $this->op($this->tdp, 'envoi_uv:banque', 200000, '', ['mirror_tdp_id' => (string) $this->t2->id]);
+        Operation::where('pdv_numero', '76000099')->firstOrFail()->delete();
+        \App\Models\Reclamation::create(['numero_dossier' => 'REC-TEST-1', 'tete_de_pont_id' => $this->t1->id, 'journee' => '2026-11-29']);
+        \App\Models\AuditLog::record($this->tdp, 'test.action', 'test', 1, 'Trace de formation');
+        $commercial = \App\Models\Commercial::create(['nom' => 'Awa', 'numero' => '71000001']);
+        Pdv::create(['numero' => '76000500', 'responsable' => 'Boutique Awa', 'actif' => true]);
+        Pdv::create(['numero' => '76000501', 'commercial_id' => $commercial->id, 'actif' => true]);
+        $this->t1->update(['ticket_pied' => 'Merci']);
+        $this->assertTrue(Pdv::whereKey('76000099')->exists());
+        $this->assertGreaterThan(0, Operation::withTrashed()->count());
+
+        // Réservé à l'administrateur
+        foreach ([$this->tdp, $this->agent, $this->consult] as $u) {
+            $this->actingAs($u)->get(route('admin.formation'))->assertForbidden();
+            $this->actingAs($u)->post(route('admin.formation.purge'), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])->assertForbidden();
+        }
+        $this->actingAs($this->admin)->get(route('admin.formation'))->assertOk()->assertSee('Données de formation');
+
+        // Mauvais mot de confirmation ou mauvais mot de passe : rien n'est supprimé
+        $this->actingAs($this->admin)->post(route('admin.formation.purge'), ['confirmation' => 'supprimer', 'password' => 'password123'])->assertSessionHasErrors('confirmation');
+        $this->actingAs($this->admin)->post(route('admin.formation.purge'), ['confirmation' => 'SUPPRIMER', 'password' => 'faux'])->assertSessionHasErrors('password');
+        $this->assertGreaterThan(0, Operation::withTrashed()->count());
+        $this->assertSame([], glob("{$dir}/caisse_*.gz") ?: []);
+
+        $this->actingAs($this->admin)->post(route('admin.formation.purge'), ['confirmation' => 'SUPPRIMER', 'password' => 'password123'])
+            ->assertRedirect(route('admin.formation'))->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        // Supprimé
+        $this->assertSame(0, Operation::withTrashed()->count());
+        $this->assertSame(0, SessionCaisse::count());
+        $this->assertSame(0, \App\Models\Reclamation::count());
+        $this->assertFalse(Pdv::whereKey('76000099')->exists());
+        $this->assertSame(['formation.purge'], \App\Models\AuditLog::pluck('action')->all());
+        // Conservé
+        $this->assertSame(5, User::count());
+        $this->assertSame(2, TeteDePont::count());
+        $this->assertSame('Merci', $this->t1->fresh()->ticket_pied);
+        $this->assertTrue(Pdv::whereKey('76000500')->exists());
+        $this->assertSame($commercial->id, Pdv::find('76000501')->commercial_id);
+        // Sauvegarde faite juste avant
+        $this->assertCount(1, glob("{$dir}/caisse_*.gz"));
+
+        // On peut repartir en réel tout de suite
+        $this->open($this->tdp, 0, 0)->assertSessionMissing('error');
+        $this->assertSame(1, SessionCaisse::count());
+
+        array_map('unlink', glob("{$dir}/*") ?: []);
+        @unlink("{$dir}/.htaccess");
+        @rmdir($dir);
     }
 
     public function test_commande_creation_admin(): void

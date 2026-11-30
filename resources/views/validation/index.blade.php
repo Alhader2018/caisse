@@ -145,5 +145,6 @@
 @endsection
 
 @push('scripts')
-<script src="{{ asset('js/validation.js') }}?v=4" defer></script>
+<script src="{{ asset('js/ticket-print.js') }}?v=1" defer></script>
+<script src="{{ asset('js/validation.js') }}?v=5" defer></script>
 @endpush

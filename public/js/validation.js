@@ -19,9 +19,11 @@
 
   function toast(msg, type) { if (window.showToast) window.showToast(msg, type); }
 
-  /* ---------- Ticket POS 80 mm : impression via un cadre invisible (pas de nouvel onglet) ---------- */
+  /* ---------- Ticket POS 80 mm : agent « Caisse UV Print » si présent (ticket-print.js),
+     sinon impression du navigateur via un cadre invisible (pas de nouvel onglet) ---------- */
   function printTicket(href) {
     if (!href) return;
+    if (window.CaisseTicket) { window.CaisseTicket.print(href); return; }
     var old = document.getElementById('ticketFrame');
     if (old) old.remove();
     var f = document.createElement('iframe');
