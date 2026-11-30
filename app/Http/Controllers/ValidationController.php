@@ -16,7 +16,7 @@ class ValidationController extends Controller
         $session = $tdp ? $caisse->openSession($tdp->id) : null;
         $filter = (string) $request->query('filtre', 'en_attente');
 
-        $ops = $session ? $session->operations()->with(['pdv', 'createdBy', 'validatedBy'])->orderBy('id')->get() : collect();
+        $ops = $session ? $session->operations()->with(['pdv', 'createdBy', 'validatedBy', 'liee.teteDePont'])->orderBy('id')->get() : collect();
         $counts = [
             'en_attente' => $ops->where('statut', 'en_attente')->count(),
             'validee' => $ops->where('statut', 'validee')->count(),

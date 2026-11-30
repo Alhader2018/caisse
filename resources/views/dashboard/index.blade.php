@@ -145,4 +145,32 @@
         </table>
     </div>
 </section>
+
+<section class="tab-panel">
+    <div class="section-header">
+        <div>
+            <h2>Saisies validées par leur auteur <span class="badge {{ $autoValidees->isNotEmpty() ? 'badge-warn' : 'badge-muted' }}" style="margin-left:6px">7 derniers jours · ≥ {{ fcfa($seuil) }}</span></h2>
+            <p class="hint" style="margin:3px 0 0">Opérations saisies par une tête de pont et validées par elle-même, sans second contrôle. À vérifier par l'administrateur (rapprochement, réclamation si besoin).</p>
+        </div>
+    </div>
+    <div class="table-wrap">
+        <table>
+            <thead><tr><th>Journée</th><th>Tête de pont</th><th>Opération</th><th>PDV / compte</th><th class="num">Montant</th><th>Saisie et validée par</th></tr></thead>
+            <tbody>
+            @forelse ($autoValidees as $o)
+                <tr>
+                    <td><strong>{{ $o->journee->format('d/m/Y') }}</strong><span class="cell-sub">{{ $o->heure }}</span></td>
+                    <td>{{ $o->teteDePont?->nom }}</td>
+                    <td>{{ $o->fullLabel() }}@if ($o->motif_modification)<span class="cell-sub">Modifiée : {{ $o->motif_modification }}</span>@endif</td>
+                    <td>{{ $o->target() }}@if ($o->pdv?->responsable)<span class="cell-sub">{{ $o->pdv->responsable }}</span>@endif</td>
+                    <td class="num"><strong>{{ fcfa($o->montant) }}</strong></td>
+                    <td>{{ $o->createdBy?->nom }}</td>
+                </tr>
+            @empty
+                <tr><td colspan="6" class="empty-cell">Aucune saisie importante validée par son auteur sur la période.</td></tr>
+            @endforelse
+            </tbody>
+        </table>
+    </div>
+</section>
 @endsection

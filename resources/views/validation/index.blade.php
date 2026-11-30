@@ -52,8 +52,18 @@
                     $op->reference_op ? 'Réf. ' . $op->reference_op : null,
                     $op->commentaire,
                 ]);
+                $reception = $op->isReceptionAAccepter();
+                $transfertNote = null;
+                if ($op->isTransfert() && $op->liee) {
+                    $autre = $op->liee->teteDePont?->nom ?? 'autre tête de pont';
+                    $transfertNote = $op->type_op === 'envoi_uv'
+                        ? '⇄ Transfert vers ' . $autre . ' · ' . ['en_attente' => "en attente d'acceptation", 'validee' => 'accepté', 'annulee' => 'refusé / annulé'][$op->liee->statut]
+                        : ($reception
+                            ? "⇄ Transfert reçu de {$autre} : acceptez seulement après avoir vérifié l'arrivée de l'UV chez l'opérateur. Un refus annule l'envoi."
+                            : '⇄ Transfert reçu de ' . $autre);
+                }
             @endphp
-            <article class="vcard vcard-{{ $op->statut }} {{ ($warn || $petit) ? 'vcard-warn' : '' }}" data-op-id="{{ $op->id }}">
+            <article class="vcard vcard-{{ $op->statut }} {{ ($warn || $petit) ? 'vcard-warn' : '' }} {{ $op->isTransfert() ? 'vcard-transfert' : '' }}" data-op-id="{{ $op->id }}">
                 <div class="vcard-main">
                     <div class="vcard-top">
                         <span class="val-order-num">#{{ $i + 1 }}</span>
@@ -67,6 +77,8 @@
                     </div>
                     @if ($sub)<div class="cell-sub">{{ implode(' · ', $sub) }}</div>@endif
                     @if ($op->motif_annulation)<div class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</div>@endif
+                    @if ($transfertNote)<div class="vcard-transfert-note">{{ $transfertNote }}</div>@endif
+                    @if ($op->motif_modification)<div class="cell-sub">Modifiée après validation : {{ $op->motif_modification }}</div>@endif
                     @if ($petit)<div class="vcard-alert vcard-alert-small">⚠ {{ $petit }}</div>@endif
                     @if ($pending && $warn)<div class="vcard-alert">⚠ {{ $warn }}</div>@endif
                 </div>
@@ -76,9 +88,9 @@
                 <div class="vcard-actions no-print">
                     @if ($pending && $session)
                         <form class="inline-form" data-val-action data-validate method="post" action="{{ route('operations.validate', $op) }}">@csrf
-                            <button type="submit" class="btn-val-ok btn-val-big">✓ Valider</button>
+                            <button type="submit" class="btn-val-ok btn-val-big">{{ $reception ? '✓ Accepter' : '✓ Valider' }}</button>
                         </form>
-                        <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}">Annuler</button>
+                        <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}{{ $reception ? ' — refus du transfert (l\'envoi sera annulé)' : '' }}">{{ $reception ? 'Refuser' : 'Annuler' }}</button>
                     @else
                         <div class="vcard-status">
                             <span class="badge badge-{{ $meta['badge'] }}">{{ $meta['label'] }}</span>
@@ -86,6 +98,10 @@
                         </div>
                         @if ($op->statut === 'validee')
                             <a class="btn btn-sm vcard-ticket" data-ticket href="{{ route('operations.ticket', $op) }}" target="_blank" rel="noopener" title="Imprimer le ticket 80 mm">🖨 Ticket</a>
+                            @if ($session)
+                                {{-- Une opération validée ne se supprime pas : elle s'annule avec un motif --}}
+                                <button type="button" class="btn btn-sm vcard-cancel-validated" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }} (déjà validée{{ $op->isTransfert() ? ', le transfert lié sera annulé aussi' : '' }})" title="Annuler avec un motif">Annuler…</button>
+                            @endif
                         @endif
                     @endif
                 </div>

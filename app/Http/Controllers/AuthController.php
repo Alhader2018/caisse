@@ -22,7 +22,7 @@ class AuthController extends Controller
         ]);
         $username = strtolower(trim($data['username']));
 
-        if (!Auth::attempt(['username' => $username, 'password' => $data['password']], $request->boolean('remember'))) {
+        if (!Auth::attempt(['username' => $username, 'password' => $data['password']], false)) {
             AuditLog::record(null, 'auth.login_failed', 'auth', $username, "Échec de connexion pour « {$username} »");
             return back()->withInput($request->only('username'))->withErrors(['username' => 'Identifiant ou mot de passe incorrect.']);
         }

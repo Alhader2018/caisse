@@ -35,7 +35,7 @@ class JournalController extends Controller
         $hFrom = (string) $request->query('h_from', '');
         $hTo = (string) $request->query('h_to', '');
 
-        $base = Operation::with(['session', 'pdv', 'createdBy', 'validatedBy'])
+        $base = Operation::with(['session', 'pdv', 'createdBy', 'validatedBy', 'liee.teteDePont'])
             ->where('tete_de_pont_id', $tdp?->id ?? 0)
             ->whereDate('journee', '>=', $from)->whereDate('journee', '<=', $to);
         if ($hFrom !== '') {

@@ -29,6 +29,11 @@ class EnsureRole
             $request->session()->invalidate();
             return redirect()->route('login')->withErrors(['username' => "Votre compte n'est affecté à aucune tête de pont. Contactez l'administrateur."]);
         }
+        if ($user->isScoped() && !$user->teteDePont?->actif) {
+            Auth::logout();
+            $request->session()->invalidate();
+            return redirect()->route('login')->withErrors(['username' => "Votre tête de pont est désactivée. Contactez l'administrateur."]);
+        }
         if ($roles !== [] && !in_array($user->role, $roles, true)) {
             abort(403, "Votre profil n'a pas accès à cette page.");
         }

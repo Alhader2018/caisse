@@ -104,22 +104,21 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('/sauvegardes', [SauvegardeController::class, 'store'])->middleware('throttle:6,1')->name('sauvegardes.store');
         Route::get('/sauvegardes/{nom}', [SauvegardeController::class, 'download'])->where('nom', 'caisse_[0-9_]+\.(sql|sqlite|jsonl)\.gz')->name('sauvegardes.download');
 
-        // Mise à jour portefeuille par import (réservée à l'administrateur)
-        Route::post('/portefeuilles/import/apercu', [PortefeuilleController::class, 'preview'])->name('portefeuilles.preview');
-        Route::post('/portefeuilles/import/appliquer', [PortefeuilleController::class, 'apply'])->name('portefeuilles.apply');
-    });
-
-    Route::middleware('role:admin,tete_de_pont')->prefix('admin')->name('admin.')->group(function () {
+        // Annuaire PDV et portefeuilles : données communes à toutes les têtes de pont → administrateur uniquement
         Route::get('/pdvs', [PdvController::class, 'index'])->name('pdvs');
         Route::post('/pdvs', [PdvController::class, 'store'])->name('pdvs.store');
         Route::post('/pdvs/import', [PdvController::class, 'import'])->name('pdvs.import');
 
-        // Portefeuilles : PDV suivis par chaque commercial
         Route::get('/portefeuilles', [PortefeuilleController::class, 'index'])->name('portefeuilles');
         Route::post('/portefeuilles/commerciaux', [PortefeuilleController::class, 'storeCommercial'])->name('portefeuilles.commercial');
         Route::post('/portefeuilles/commerciaux/{commercial}/pdv', [PortefeuilleController::class, 'attach'])->name('portefeuilles.attach');
         Route::post('/portefeuilles/pdv/{pdv}/retirer', [PortefeuilleController::class, 'detach'])->name('portefeuilles.detach');
+        Route::post('/portefeuilles/import/apercu', [PortefeuilleController::class, 'preview'])->name('portefeuilles.preview');
+        Route::post('/portefeuilles/import/appliquer', [PortefeuilleController::class, 'apply'])->name('portefeuilles.apply');
+    });
 
+    // Tête de pont : uniquement les réglages de SA tête de pont (ticket) — le mot de passe est ouvert à tous
+    Route::middleware('role:admin,tete_de_pont')->prefix('admin')->name('admin.')->group(function () {
         Route::get('/ticket', [TicketController::class, 'settings'])->name('ticket');
         Route::put('/ticket', [TicketController::class, 'updateSettings'])->name('ticket.update');
         Route::get('/ticket/essai', [TicketController::class, 'test'])->name('ticket.test');

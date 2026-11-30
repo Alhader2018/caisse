@@ -2652,3 +2652,5 @@ button.btn-link, a.btn-link { font: inherit; }
 .transfert-note > span { display: block; margin-top: 2px; }
 .vcard-transfert { border-left-color: var(--info, #1d4ed8) !important; }
 .vcard-transfert-note { margin-top: 6px; padding: 5px 8px; border-radius: 6px; background: var(--info-soft, #e8efff); color: var(--info, #1d4ed8); font-size: 12.5px; font-weight: 700; }
+.transfert-sub { color: var(--info, #1d4ed8) !important; font-weight: 700; }
+.vcard-cancel-validated { color: var(--danger, #c62828); border-color: currentColor; }

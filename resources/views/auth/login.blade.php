@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>Connexion · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=40">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=41">
 </head>
 <body>
 <section class="auth-screen">
@@ -35,7 +35,7 @@
                 <label for="loginPassword">Mot de passe</label>
                 <input id="loginPassword" name="password" type="password" autocomplete="current-password" required>
             </div>
-            <label class="checkbox-row" style="margin-bottom:16px"><input type="checkbox" name="remember" value="1"> Rester connecté sur cet appareil</label>
+            <p class="hint" style="margin:0 0 14px">Sur un appareil partagé, pensez à cliquer sur « Quitter » en fin de journée.</p>
             <button type="submit" class="btn btn-primary" style="width:100%;height:44px">Se connecter au registre partagé</button>
         </form>
         <p class="hint" style="margin-top:12px;text-align:center">Chaque saisie est enregistrée directement sur le serveur.</p>

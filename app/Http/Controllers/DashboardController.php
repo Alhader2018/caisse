@@ -55,6 +55,17 @@ class DashboardController extends Controller
         $day = $daySession ? $caisse->summary($daySession) : null;
         $dayPending = $daySession ? Operation::where('session_caisse_id', $daySession->id)->where('statut', 'en_attente')->count() : 0;
 
-        return view('dashboard.index', compact('journee', 'since', 'rows', 'recentEcarts', 'debts', 'openRecs', 'tdp', 'daySession', 'day', 'dayPending'));
+        // Contrôle a posteriori : opérations d'une tête de pont qu'elle a validées elle-même (pas de second regard),
+        // à partir du seuil CAISSE_SEUIL_CONTROLE, sur 7 jours.
+        $seuil = (int) config('caisse.seuil_controle', 5000000);
+        $autoValidees = Operation::with(['teteDePont', 'createdBy', 'pdv'])
+            ->where('statut', 'validee')
+            ->whereColumn('created_by', 'validated_by')
+            ->whereHas('createdBy', fn ($q) => $q->where('role', 'tete_de_pont'))
+            ->where('montant', '>=', $seuil)
+            ->whereDate('journee', '>=', now()->subDays(7)->toDateString())
+            ->orderByDesc('journee')->orderByDesc('id')->limit(100)->get();
+
+        return view('dashboard.index', compact('journee', 'since', 'rows', 'recentEcarts', 'debts', 'openRecs', 'tdp', 'daySession', 'day', 'dayPending', 'autoValidees', 'seuil'));
     }
 }

@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Operation;
+use App\Models\Pdv;
 use App\Models\SessionCaisse;
 use App\Models\TeteDePont;
 use App\Models\User;
@@ -319,12 +320,12 @@ class CaisseTest extends TestCase
 
         $pages = [
             'admin' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau', 'admin.tdps', 'admin.users', 'admin.pdvs', 'admin.audit', 'account.password'],
-            'tdp' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'reclamations', 'bilan', 'admin.pdvs'],
+            'tdp' => ['saisie', 'journal', 'validation', 'sessions', 'pdv', 'reclamations', 'bilan', 'admin.ticket', 'account.password'],
             'agent' => ['saisie', 'journal'],
             'consult' => ['journal', 'sessions', 'pdv', 'reclamations', 'bilan', 'tableau'],
         ];
         $forbidden = [
-            'tdp' => ['tableau', 'admin.users', 'admin.tdps', 'admin.audit', 'rapprochement'],
+            'tdp' => ['tableau', 'admin.users', 'admin.tdps', 'admin.audit', 'rapprochement', 'admin.pdvs', 'admin.portefeuilles', 'admin.sauvegardes'],
             'agent' => ['validation', 'sessions', 'pdv', 'bilan', 'admin.pdvs', 'reclamations'],
             'consult' => ['saisie', 'validation', 'admin.users'],
         ];
@@ -429,6 +430,100 @@ class CaisseTest extends TestCase
         $csv = $this->actingAs($this->tdp)->get(route('journal', ['export' => 'csv']))->streamedContent();
         $this->assertStringContainsString("'=HYPERLINK", $csv);
         $this->assertStringNotContainsString(';=HYPERLINK', $csv);
+    }
+
+    /* ---------- Corrections de l'audit des rôles et de la saisie ---------- */
+
+    public function test_agent_ne_touche_qu_a_ses_propres_saisies(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $agentB = User::factory()->create(['username' => 'agentb', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $this->op($this->agent, 'achat_uv:especes', 100000);
+        $op = Operation::firstOrFail();
+
+        $this->actingAs($agentB)->put(route('operations.update', $op), ['tile' => 'achat_uv:especes', 'montant' => '900000', 'montant_confirme' => '900000', 'pdv_numero' => '76000001'])
+            ->assertSessionHas('error', fn ($m) => str_contains($m, 'propres saisies'));
+        $this->actingAs($agentB)->delete(route('operations.destroy', $op))->assertSessionHas('error', fn ($m) => str_contains($m, 'propres saisies'));
+        $this->assertSame(100000, $op->fresh()->montant);
+        // L'auteur, lui, peut supprimer sa saisie en attente
+        $this->actingAs($this->agent)->delete(route('operations.destroy', $op))->assertSessionMissing('error');
+        $this->assertSame(0, Operation::count());
+    }
+
+    public function test_modification_d_une_operation_validee_exige_un_motif(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $this->op($this->tdp, 'achat_uv:especes', 100000);
+        $op = Operation::firstOrFail();
+        $data = ['tile' => 'achat_uv:especes', 'montant' => '50000', 'montant_confirme' => '50000', 'pdv_numero' => '76000001'];
+
+        $this->actingAs($this->tdp)->put(route('operations.update', $op), $data)->assertSessionHas('error', fn ($m) => str_contains($m, 'Motif obligatoire'));
+        $this->assertSame(100000, $op->fresh()->montant);
+        $this->actingAs($this->tdp)->put(route('operations.update', $op), $data + ['motif_modification' => 'Erreur constatée avec le PDV'])->assertSessionMissing('error');
+        $this->assertSame(50000, $op->fresh()->montant);
+        $this->assertSame('Erreur constatée avec le PDV', $op->fresh()->motif_modification);
+    }
+
+    public function test_reference_operateur_unique(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $this->op($this->agent, 'achat_uv:especes', 100000, '76000001', ['reference_op' => 'PP261126.1745.A61672'])->assertSessionMissing('error');
+        $this->op($this->tdp, 'achat_uv:especes', 100000, '76000001', ['reference_op' => 'pp261126.1745.a61672'])
+            ->assertSessionHas('error', fn ($m) => str_contains($m, 'Doublon'));
+        $this->assertSame(1, Operation::count());
+        // Une fois l'opération annulée, la référence peut être réutilisée
+        $this->actingAs($this->tdp)->post(route('operations.cancel', Operation::firstOrFail()), ['motif' => 'Erreur de PDV']);
+        $this->op($this->tdp, 'achat_uv:especes', 100000, '76000001', ['reference_op' => 'PP261126.1745.A61672'])->assertSessionMissing('error');
+    }
+
+    public function test_paiement_de_dette_plafonne_a_la_dette_due(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $this->op($this->tdp, 'reglement_especes:especes', 300000, '76000077')->assertSessionHas('error', fn ($m) => str_contains($m, 'aucune dette'));
+        $this->op($this->tdp, 'achat_uv:credit', 500000, '76000077')->assertSessionMissing('error');
+        $this->op($this->tdp, 'reglement_especes:especes', 600000, '76000077')->assertSessionHas('error', fn ($m) => str_contains($m, 'ne doit que'));
+        $this->op($this->agent, 'reglement_especes:especes', 300000, '76000077')->assertSessionMissing('error');   // en attente
+        // Les paiements en attente sont déduits : il ne reste que 200 000 F à encaisser
+        $this->op($this->agent, 'reglement_especes:especes', 300000, '76000077')->assertSessionHas('error', fn ($m) => str_contains($m, 'ne doit que'));
+        $this->op($this->tdp, 'reglement_especes:especes', 200000, '76000077')->assertSessionMissing('error');
+    }
+
+    public function test_montant_tres_eleve_et_nouveau_pdv_a_confirmer(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $this->op($this->tdp, 'appro_uv:banque', 500000000, '', ['montant_confirme' => ''])->assertSessionHas('error', fn ($m) => str_contains($m, 'très élevé'));
+        $this->op($this->tdp, 'appro_uv:banque', 500000000, '')->assertSessionMissing('error');
+
+        Pdv::create(['numero' => '76000001', 'actif' => true]);
+        $this->op($this->agent, 'achat_uv:especes', 100000, '76000002', ['pdv_nouveau_confirme' => ''])->assertSessionHas('error', fn ($m) => str_contains($m, "n'est pas dans l'annuaire"));
+        $this->assertNull(Pdv::find('76000002'));
+        $this->op($this->agent, 'achat_uv:especes', 100000, '76000001', ['pdv_nouveau_confirme' => ''])->assertSessionMissing('error');
+        $this->op($this->agent, 'achat_uv:especes', 100000, '76000002')->assertSessionMissing('error');
+        $this->assertNotNull(Pdv::find('76000002'));
+    }
+
+    public function test_tete_de_pont_desactivee(): void
+    {
+        $this->open($this->tdp, 1000000, 5000000);
+        $this->t1->update(['actif' => false]);
+        // Les comptes rattachés sont déconnectés, l'admin ne peut plus saisir dessus
+        $this->actingAs($this->agent)->get(route('saisie'))->assertRedirect(route('login'));
+        $this->assertGuest();
+        $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])
+            ->post(route('operations.store'), ['tile' => 'achat_uv:especes', 'montant' => '100000', 'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001'])
+            ->assertSessionHas('error');
+        $this->assertSame(0, Operation::count());
+    }
+
+    public function test_saisies_importantes_validees_par_leur_auteur_signalees(): void
+    {
+        $this->open($this->tdp, 1000000, 10000000);
+        $this->op($this->tdp, 'achat_uv:credit', 6000000, '76000001');
+        $this->op($this->tdp, 'achat_uv:credit', 100000, '76000002');
+        $page = $this->actingAs($this->admin)->get(route('tableau'))->assertOk();
+        $page->assertSee('Saisies validées par leur auteur');
+        // Seule l'opération au-dessus du seuil (5 M F) est signalée
+        $page->assertViewHas('autoValidees', fn ($ops) => $ops->count() === 1 && $ops->first()->pdv_numero === '76000001');
     }
 
     public function test_commande_creation_admin(): void

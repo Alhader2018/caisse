@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=40">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=41">
 </head>
 <body>
 <div class="app-shell">
@@ -52,7 +52,7 @@
                     @if ($authUser->isAdmin())
                         <a class="slim-btn" href="{{ route('admin.tdps') }}">Paramètres</a>
                     @elseif ($authUser->canManage())
-                        <a class="slim-btn" href="{{ route('admin.pdvs') }}">Paramètres</a>
+                        <a class="slim-btn" href="{{ route('admin.ticket') }}">Paramètres</a>
                     @else
                         <a class="slim-btn" href="{{ route('account.password') }}">Paramètres</a>
                     @endif

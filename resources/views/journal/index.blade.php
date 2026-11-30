@@ -70,8 +70,21 @@
             @forelse ($rows as $op)
                 @php
                     $locked = !$op->session?->isOpen();
-                    $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && (!$user->isAgent() || $op->statut === 'en_attente');
+                    $mine = (int) $op->created_by === $user->id;
+                    // Mêmes règles que le serveur : un agent ne touche qu'à ses saisies en attente ; un transfert ne se modifie pas
+                    $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && !$op->isTransfert()
+                        && (!$user->isAgent() || ($op->statut === 'en_attente' && $mine));
+                    // Suppression : seulement sa propre saisie encore en attente ; sinon annulation avec motif (Opérations)
+                    $canDelete = $canModify && $op->statut === 'en_attente' && $mine;
+                    $canCancel = $user->canManage() && !$locked && $op->statut !== 'annulee';
                     $targetSub = $op->pdv?->responsable ?: $op->commentaire;
+                    $transfertNote = null;
+                    if ($op->isTransfert() && $op->liee) {
+                        $autre = $op->liee->teteDePont?->nom ?? 'autre tête de pont';
+                        $transfertNote = $op->type_op === 'envoi_uv'
+                            ? 'Transfert vers ' . $autre . ' · ' . ['en_attente' => "en attente d'acceptation", 'validee' => 'accepté', 'annulee' => 'refusé / annulé'][$op->liee->statut]
+                            : 'Transfert reçu de ' . $autre;
+                    }
                 @endphp
                 <tr>
                     <td>@if ($multi)<strong>{{ $op->journeeIso() }}</strong><span class="cell-sub">{{ $op->heure ?: '—' }}</span>@else{{ $op->heure ?: '—' }}@endif</td>
@@ -84,6 +97,8 @@
                         <strong>{{ $op->shortLabel() }}</strong>
                         @if ($op->motif_annulation)<span class="cell-sub">Motif annulation : {{ $op->motif_annulation }}</span>
                         @elseif ($op->commentaire && $op->pdv?->responsable)<span class="cell-sub">{{ $op->commentaire }}</span>@endif
+                        @if ($transfertNote)<span class="cell-sub transfert-sub">⇄ {{ $transfertNote }}</span>@endif
+                        @if ($op->motif_modification)<span class="cell-sub">Modifiée après validation : {{ $op->motif_modification }}</span>@endif
                     </td>
                     <td>
                         <strong>{{ $op->target() }}</strong>
@@ -93,11 +108,17 @@
                     <td><span class="badge badge-{{ \App\Support\Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span></td>
                     <td><code>{{ $op->reference_op ?: '—' }}</code></td>
                     <td class="cell-actions no-print">
-                        @if ($canModify)
-                            <a class="btn-link" href="{{ route('saisie', ['edit' => $op->id]) }}">Modifier</a>
-                            <form class="inline-form" method="post" action="{{ route('operations.destroy', $op) }}" onsubmit="return confirm('Supprimer cette opération de {{ fcfa($op->montant) }} ?')">
-                                @csrf @method('DELETE')<button type="submit" class="btn-link danger">Suppr.</button>
-                            </form>
+                        @if ($canModify || $canCancel)
+                            @if ($canModify)<a class="btn-link" href="{{ route('saisie', ['edit' => $op->id]) }}">Modifier</a>@endif
+                            @if ($canDelete)
+                                <form class="inline-form" method="post" action="{{ route('operations.destroy', $op) }}" onsubmit="return confirm('Supprimer votre saisie de {{ fcfa($op->montant) }} ?')">
+                                    @csrf @method('DELETE')<button type="submit" class="btn-link danger">Suppr.</button>
+                                </form>
+                            @elseif ($canCancel)
+                                <form class="inline-form" method="post" action="{{ route('operations.cancel', $op) }}" onsubmit="var m = prompt('Motif d\'annulation de cette opération de {{ fcfa($op->montant) }}{{ $op->isTransfert() ? ' (le transfert lié sera annulé aussi)' : '' }} :'); if (!m || m.trim().length < 3) return false; this.motif.value = m; return true;">
+                                    @csrf<input type="hidden" name="motif" value=""><button type="submit" class="btn-link danger">Annuler…</button>
+                                </form>
+                            @endif
                         @elseif ($user->isConsulter())
                             <span class="cell-sub">Lecture</span>
                         @elseif ($locked)
