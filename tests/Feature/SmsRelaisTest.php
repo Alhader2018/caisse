@@ -425,6 +425,38 @@ class SmsRelaisTest extends TestCase
         $this->actingAs($tdp)->get(route('admin.relais'))->assertSee('Tous les SMS');
     }
 
+    public function test_bouton_saisir_ouvre_la_saisie_avec_le_numero_de_l_expediteur(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $this->envoyer($this->sms(['expediteur' => '+22376000001', 'message' => 'Envoi de 15 000 F']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => 'OrangeMoney', 'message' => 'Depot recu', 'recu_le' => '2026-11-30T09:50:00Z']), $this->jeton1);
+
+        // Page SMS : un bouton par SMS ; numéro de l'expéditeur sur 8 chiffres, vide pour un expéditeur nommé
+        $html = $this->actingAs($agent)->get('/sms-recus')->assertOk()->assertSee("Saisir l'opération", false)->getContent();
+        $this->assertStringContainsString('data-pdv="76000001"', $html);
+        $this->assertStringContainsString('data-pdv=""', $html);
+        $this->assertStringContainsString('id="saisieModal"', $html);
+
+        // Fenêtre : page Saisie sans en-tête, numéro prérempli, retour dans la fenêtre après enregistrement
+        $saisie = $this->actingAs($agent)->get('/saisie?embed=1&pdv=76000001')->assertOk()
+            ->assertSee('class="mode-integre"', false)
+            ->assertSee('name="embed" value="1"', false)
+            ->assertDontSee('js/sms-alerte.js', false)
+            ->getContent();
+        $this->assertMatchesRegularExpression('#id="pdvInput"[^>]*value="76 ?00 ?00 ?01"#', $saisie);
+        $this->actingAs($agent)->get('/saisie')->assertDontSee('class="mode-integre"', false)->assertDontSee('name="embed"', false);
+
+        $this->actingAs($tdp)->post(route('sessions.open'), ['solde_ouv_especes' => '0', 'solde_ouv_uv' => '500000']);
+        $this->actingAs($agent)->post(route('operations.store'), [
+            'tile' => 'achat_uv:especes', 'montant' => '50000', 'montant_confirme' => '50000',
+            'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001', 'embed' => '1',
+        ])->assertRedirect(route('saisie', ['embed' => 1]));
+        // La page parente (SMS reçus) est prévenue pour fermer la fenêtre
+        $this->actingAs($agent)->get(route('saisie', ['embed' => 1]))->assertSee('caisse-saisie-ok', false);
+        $this->assertSame(1, \App\Models\Operation::where('pdv_numero', '76000001')->count());
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);

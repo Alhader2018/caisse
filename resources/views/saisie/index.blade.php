@@ -50,6 +50,8 @@
             @if ($editing) @method('PUT') @endif
             <input type="hidden" name="tile" id="tileInput" value="{{ $sel }}">
             @unless ($editing)<input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">@endunless
+            {{-- Saisie ouverte dans la fenêtre « Saisir » de la page SMS reçus : on y revient après l'enregistrement --}}
+            @if (request()->boolean('embed'))<input type="hidden" name="embed" value="1">@endif
             {{-- Montant entre 100 et 25 000 F confirmé explicitement (garde-fou « montant en milliers ») --}}
             <input type="hidden" name="montant_confirme" id="montantConfirme" value="">
             {{-- Numéro de PDV absent de l'annuaire confirmé explicitement (évite les faux PDV) --}}

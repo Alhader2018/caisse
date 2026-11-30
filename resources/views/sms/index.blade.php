@@ -88,6 +88,15 @@
                             @if (!$sms->tete_de_pont_id)<span class="badge badge-muted" title="Reçu avec le jeton global SMS_RELAIS_TOKEN : visible par l'administrateur seulement">Jeton global</span>@endif
                         </div>
                         <div class="sms-message">{{ $sms->message }}</div>
+                        @php
+                            // Numéro de l'expéditeur sur 8 chiffres (« +22376000001 » → « 76000001 ») pour préremplir la saisie
+                            $chiffresExp = preg_replace('/\D/', '', $sms->expediteur);
+                        @endphp
+                        <div class="sms-actions no-print">
+                            <button type="button" class="btn btn-sm btn-primary btn-saisir-sms"
+                                    data-id="{{ $sms->id }}" data-pdv="{{ strlen($chiffresExp) >= 8 ? substr($chiffresExp, -8) : '' }}"
+                                    data-titre="{{ $sms->recu_le->format('H:i') }} · {{ $sms->expediteur }}" data-message="{{ $sms->message }}">Saisir l'opération</button>
+                        </div>
                     </div>
                 </article>
             @empty
@@ -100,16 +109,111 @@
             <p class="hint">Seuls les 500 SMS les plus récents sont affichés : affinez la recherche.</p>
         @endif
     </div>
+
+    {{-- Fenêtre « Saisir l'opération » : la page Saisie complète (mêmes champs et contrôles), numéro prérempli --}}
+    <div id="saisieModal" class="saisie-modal" hidden role="dialog" aria-modal="true" aria-labelledby="saisieModalTitre">
+        <div class="saisie-modal-boite">
+            <div class="saisie-modal-entete">
+                <div>
+                    <strong id="saisieModalTitre">Saisir l'opération</strong>
+                    <div id="saisieModalSms" class="saisie-modal-sms"></div>
+                </div>
+                <button type="button" class="saisie-modal-fermer" data-fermer-saisie title="Fermer (Échap)">×</button>
+            </div>
+            <iframe id="saisieModalCadre" title="Saisie de l'opération" src="about:blank"></iframe>
+        </div>
+    </div>
 </section>
+
+<style>
+    .sms-actions { margin-top:8px; }
+    .sms-item.saisi { opacity:.75; }
+    .sms-badge-saisi { background:var(--ok-soft); color:var(--ok); border-radius:999px; padding:2px 8px; font-size:12px; font-weight:700; }
+    .saisie-modal { position:fixed; inset:0; z-index:9000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:12px; }
+    .saisie-modal[hidden] { display:none; }
+    .saisie-modal-boite { background:var(--surface); border-radius:var(--radius); width:min(1100px,100%); height:min(94vh,1000px); display:flex; flex-direction:column; overflow:hidden; box-shadow:0 12px 40px rgba(0,0,0,.4); }
+    .saisie-modal-entete { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; padding:10px 14px; border-bottom:1px solid var(--border); background:var(--primary-soft); }
+    .saisie-modal-sms { font-size:14px; white-space:pre-wrap; word-break:break-word; margin-top:4px; max-height:5.5em; overflow:auto; }
+    .saisie-modal-fermer { border:0; background:transparent; font-size:28px; line-height:1; cursor:pointer; padding:0 6px; }
+    #saisieModalCadre { flex:1; width:100%; border:0; }
+</style>
 
 @push('scripts')
 <script>
 (function () {
-  // Rafraîchissement automatique toutes les 20 s, sauf pendant une saisie (champ actif)
+  var modal = document.getElementById('saisieModal');
+  var cadre = document.getElementById('saisieModalCadre');
+  var URL_SAISIE = @json(route('saisie'));
+  var CLE_SAISIS = 'caisse_sms_saisis_' + @json(auth()->id());
+  var smsOuvert = null;
+
+  function lireSaisis() {
+    try { return JSON.parse(localStorage.getItem(CLE_SAISIS) || '[]'); } catch (e) { return []; }
+  }
+  function noterSaisi(id) {
+    var l = lireSaisis();
+    if (l.indexOf(id) < 0) l.push(id);
+    try { localStorage.setItem(CLE_SAISIS, JSON.stringify(l.slice(-1000))); } catch (e) {}
+  }
+  // SMS déjà saisis depuis ce poste : repère « ✓ Saisi » (aide-mémoire de l'agent, rien n'est bloqué)
+  function marquerSaisis() {
+    var l = lireSaisis();
+    document.querySelectorAll('.btn-saisir-sms').forEach(function (b) {
+      var article = b.closest('.sms-item');
+      if (l.indexOf(b.getAttribute('data-id')) >= 0 && article && !article.classList.contains('saisi')) {
+        article.classList.add('saisi');
+        var badge = document.createElement('span');
+        badge.className = 'sms-badge-saisi'; badge.textContent = '✓ Saisi';
+        var entete = article.querySelector('.sms-entete');
+        if (entete) entete.appendChild(badge);
+        b.textContent = 'Saisir une autre opération';
+        b.classList.remove('btn-primary');
+      }
+    });
+  }
+  window.smsMarquerSaisis = marquerSaisis;
+
+  function ouvrir(bouton) {
+    smsOuvert = bouton.getAttribute('data-id');
+    document.getElementById('saisieModalTitre').textContent = "Saisir l'opération — SMS de " + bouton.getAttribute('data-titre');
+    document.getElementById('saisieModalSms').textContent = bouton.getAttribute('data-message');
+    var pdv = bouton.getAttribute('data-pdv');
+    cadre.src = URL_SAISIE + '?embed=1' + (pdv ? '&pdv=' + encodeURIComponent(pdv) : '');
+    modal.hidden = false;
+    document.body.style.overflow = 'hidden';
+  }
+  function fermer() {
+    modal.hidden = true;
+    cadre.src = 'about:blank';
+    document.body.style.overflow = '';
+    smsOuvert = null;
+  }
+  window.saisieModalOuverte = function () { return !modal.hidden; };
+
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest('.btn-saisir-sms');
+    if (b) { ouvrir(b); return; }
+    if (e.target.closest('[data-fermer-saisie]') || e.target === modal) fermer();
+  });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !modal.hidden) fermer(); });
+  // Opération enregistrée dans la fenêtre (message de la page Saisie, même site uniquement)
+  window.addEventListener('message', function (e) {
+    if (e.origin !== window.location.origin || !e.data || e.data.type !== 'caisse-saisie-ok') return;
+    if (smsOuvert) noterSaisi(smsOuvert);
+    fermer();
+    marquerSaisis();
+    if (window.showToast) window.showToast(e.data.message || 'Opération enregistrée.');
+  });
+  marquerSaisis();
+})();
+
+(function () {
+  // Rafraîchissement automatique toutes les 20 s, sauf pendant une saisie (champ actif, fenêtre de saisie ouverte)
   // ou quand l'onglet est caché. Seule la liste est remplacée : les champs du filtre ne bougent pas.
   function enSaisie() {
+    if (window.saisieModalOuverte && window.saisieModalOuverte()) return true;
     var el = document.activeElement;
-    return el && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
+    return el && /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName);
   }
   setInterval(function () {
     if (document.hidden || enSaisie()) return;
@@ -124,6 +228,7 @@
         if (neuf && zone && !enSaisie()) {
           zone.innerHTML = neuf.innerHTML;
           if (window.smsAlerteMarquerPage) window.smsAlerteMarquerPage(); // nouveaux SMS en rouge
+          if (window.smsMarquerSaisis) window.smsMarquerSaisis();         // SMS déjà saisis
         }
       })
       .catch(function () { /* réseau coupé ou session expirée : on réessaiera au prochain tour */ });

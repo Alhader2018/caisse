@@ -51,6 +51,12 @@ class OperationController extends Controller
         }
     }
 
+    /** Saisie ouverte dans une fenêtre (bouton « Saisir » de la page SMS reçus) : on y reste après l'enregistrement. */
+    private function paramsSaisie(Request $request): array
+    {
+        return $request->boolean('embed') ? ['embed' => 1] : [];
+    }
+
     private function payload(Request $request): array
     {
         [$type, $reglement] = array_pad(explode(':', (string) $request->input('tile', '')), 2, '');
@@ -84,7 +90,7 @@ class OperationController extends Controller
         $cle = (string) $request->input('cle_envoi', '');
         $cacheKey = $cle !== '' ? 'saisie-envoi:' . $user->id . ':' . sha1($cle) : null;
         if ($cacheKey && !Cache::add($cacheKey, true, now()->addHours(12))) {
-            return redirect()->route('saisie')->with('warning', 'Cette opération a déjà été enregistrée (envoi en double ignoré). Vérifiez le journal avant de la ressaisir.');
+            return redirect()->route('saisie', $this->paramsSaisie($request))->with('warning', 'Cette opération a déjà été enregistrée (envoi en double ignoré). Vérifiez le journal avant de la ressaisir.');
         }
 
         try {
@@ -105,7 +111,7 @@ class OperationController extends Controller
             $msg .= ' ' . $res['mirror_message'];
         }
 
-        return redirect()->route('saisie')->with('success', $msg)->with('last_tile', $request->input('tile'));
+        return redirect()->route('saisie', $this->paramsSaisie($request))->with('success', $msg)->with('last_tile', $request->input('tile'));
     }
 
     public function update(Request $request, Operation $operation)

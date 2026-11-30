@@ -9,8 +9,17 @@
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
     <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=41">
+    @php $modeIntegre = request()->boolean('embed'); @endphp
+    @if ($modeIntegre)
+        {{-- Page affichée dans une fenêtre d'une autre page (ex. Saisie depuis « SMS reçus ») : sans en-tête ni menus --}}
+        <style>
+            .mode-integre .orange-header-band { display: none !important; }
+            .mode-integre .app-content-wrap { padding-top: 8px; }
+            .mode-integre .tab-surface { box-shadow: none; border: 0; }
+        </style>
+    @endif
 </head>
-<body>
+<body class="{{ $modeIntegre ? 'mode-integre' : '' }}">
 <div class="app-shell">
 
     <!-- En-tête noir style Orange (barre utilitaire + navigation) -->
@@ -132,12 +141,16 @@
   };
   @if (session('success'))
     window.showToast(@json(session('success')));
+    @if ($modeIntegre)
+      // Fenêtre de saisie ouverte depuis une autre page : on prévient la page parente (même site uniquement)
+      try { window.parent.postMessage({ type: 'caisse-saisie-ok', message: @json(session('success')) }, window.location.origin); } catch (e) {}
+    @endif
   @endif
 })();
 </script>
 @stack('scripts')
 <script src="{{ asset('js/jeton.js') }}?v=1"></script>
-@if (collect($navTabs)->contains('route', 'sms'))
+@if (!$modeIntegre && collect($navTabs)->contains('route', 'sms'))
     {{-- Alerte rouge « Nouveau SMS » sur toutes les pages (agent, tête de pont, admin) --}}
     <script src="{{ asset('js/sms-alerte.js') }}?v=1" data-url="{{ route('sms.nouveaux') }}" data-page="{{ route('sms') }}"
             data-user="{{ $authUser->id }}" data-sur-page-sms="{{ request()->routeIs('sms') ? '1' : '0' }}"></script>
