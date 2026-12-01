@@ -85,6 +85,24 @@ class SmsRecuController extends Controller
         return response()->json(['dernier_id' => $dernierId, 'sms' => $sms])->header('Cache-Control', 'no-store');
     }
 
+    /** SMS du jour (texte complet) pour le panneau de la page Saisie : mêmes droits que la page SMS reçus. */
+    public function jour(Request $request): JsonResponse
+    {
+        $user = $request->user();
+        $date = now()->toDateString();
+        $sms = SmsRecu::query()->visiblesPour($user, Context::tdpId($user))
+            ->whereBetween('recu_le', [$date . ' 00:00:00', $date . ' 23:59:59'])
+            ->orderByDesc('recu_le')->orderByDesc('id')->limit(200)->get()
+            ->map(fn (SmsRecu $s) => [
+                'id' => $s->id,
+                'heure' => $s->recu_le->format('H:i'),
+                'expediteur' => $s->expediteur,
+                'message' => $s->message,
+                'recent' => $s->recu_le->gte(now()->subMinutes(10)),
+            ]);
+        return response()->json(['sms' => $sms])->header('Cache-Control', 'no-store');
+    }
+
     /** Date AAAA-MM-JJ réellement existante (refuse 2026-02-30 ou 2026-13-01), sinon null. */
     private static function dateValide(mixed $date): ?string
     {

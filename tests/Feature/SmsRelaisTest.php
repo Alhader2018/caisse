@@ -457,6 +457,37 @@ class SmsRelaisTest extends TestCase
         $this->assertSame(1, \App\Models\Operation::where('pdv_numero', '76000001')->count());
     }
 
+    public function test_panneau_sms_du_jour_sur_la_page_saisie(): void
+    {
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $this->envoyer($this->sms(['expediteur' => '+22378976000', 'message' => 'Retour 280.000f 90967657', 'recu_le' => '2026-11-30T09:58:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'SMS de la veille', 'recu_le' => '2026-11-29T18:00:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['message' => 'Autre tete de pont']), $this->jeton2);
+
+        // Données du panneau : SMS du jour de SA tête de pont, texte complet, plus récent d'abord
+        $this->actingAs($agent)->getJson(route('sms.jour'))->assertOk()
+            ->assertJsonCount(1, 'sms')
+            ->assertJsonPath('sms.0.message', 'Retour 280.000f 90967657')
+            ->assertJsonPath('sms.0.heure', '09:58')
+            ->assertJsonPath('sms.0.expediteur', '+22378976000')
+            ->assertJsonPath('sms.0.recent', true);
+
+        // Panneau affiché à côté du formulaire (pas en modification ni dans la fenêtre de la page SMS)
+        $this->actingAs($agent)->get(route('saisie'))->assertOk()
+            ->assertSee('id="smsPanneau"', false)->assertSee('js/sms-panneau.js', false)->assertSee('js/sms-analyse.js', false);
+        $this->actingAs($agent)->get(route('saisie', ['embed' => 1]))->assertDontSee('id="smsPanneau"', false);
+
+        // Proposition ouverte depuis la page SMS : saisie préremplie (type, PDV, montant, heure, référence)
+        $html = $this->actingAs($agent)->get('/saisie?embed=1&type_op=retour_uv&reglement=especes&pdv=90967657&montant=280000&heure=09:58&ref=MP1')->getContent();
+        $this->assertMatchesRegularExpression('#name="tile" id="tileInput" value="retour_uv:especes"#', $html);
+        $this->assertMatchesRegularExpression('#id="pdvInput"[^>]*value="90 ?96 ?76 ?57"#', $html);
+        $this->assertMatchesRegularExpression('#id="montantInput"[^>]*value="280 000"#', $html);
+        $this->assertMatchesRegularExpression('#id="heureInput"[^>]*value="09:58"#', $html);
+        $this->assertMatchesRegularExpression('#id="refInput"[^>]*value="MP1"#', $html);
+        // Page SMS : données utilisées pour lire les opérations dans chaque SMS
+        $this->actingAs($agent)->get('/sms-recus')->assertSee('data-expediteur="+22378976000"', false)->assertSee('js/sms-analyse.js', false);
+    }
+
     public function test_droits_sur_les_telephones(): void
     {
         $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);

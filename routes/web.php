@@ -55,6 +55,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         // SMS de l'opérateur relayés depuis le téléphone de la tête de pont (lecture seule)
         Route::get('/sms-recus', [SmsRecuController::class, 'index'])->name('sms');
         Route::get('/sms-recus/nouveaux.json', [SmsRecuController::class, 'nouveaux'])->name('sms.nouveaux');
+        Route::get('/sms-recus/jour.json', [SmsRecuController::class, 'jour'])->name('sms.jour');
     });
 
     Route::get('/journal', [JournalController::class, 'index'])->name('journal');

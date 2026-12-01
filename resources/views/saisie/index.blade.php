@@ -13,7 +13,12 @@
         1000000 => '1 M', 1500000 => '1,5 M', 2000000 => '2 M', 3000000 => '3 M', 5000000 => '5 M', 10000000 => '10 M'];
 @endphp
 
+@php
+    // Panneau « SMS du jour » à côté du formulaire (pas en modification, ni dans la fenêtre de la page SMS)
+    $panneauSms = !$editing && !request()->boolean('embed') && in_array('sms', Caisse::tabsForRole($user->role), true);
+@endphp
 <section class="tab-panel" data-tab-panel="saisie">
+    @if ($panneauSms)<div class="saisie-et-sms">@endif
     <div class="saisie-container no-print">
 
         @if (!$session)
@@ -159,10 +164,52 @@
             </fieldset>
         </form>
     </div>
+    @if ($panneauSms)
+        <aside id="smsPanneau" class="sms-panneau no-print" aria-label="SMS reçus aujourd'hui">
+            <div class="sms-panneau-tete">
+                <strong>SMS du jour <span id="smsPanneauNb" class="nav-count-badge" hidden></span></strong>
+                <a class="btn-link" href="{{ route('sms') }}">Tous les SMS</a>
+            </div>
+            <label class="sms-panneau-filtre"><input type="checkbox" id="smsPanneauMasquer"> Masquer les SMS déjà saisis</label>
+            <p class="hint" style="margin:4px 0 8px">Cliquez sur une proposition (→) pour remplir le formulaire, vérifiez, puis enregistrez.</p>
+            <div id="smsPanneauListe" class="sms-panneau-liste"><div class="smsp-vide">Chargement…</div></div>
+        </aside>
+    </div>
+    @endif
 </section>
+
+<style>
+    .saisie-et-sms { display:grid; grid-template-columns:minmax(0, 860px) minmax(300px, 1fr); gap:16px; align-items:start; }
+    @media (max-width: 1150px) { .saisie-et-sms { grid-template-columns:1fr; } }
+    .sms-panneau { position:sticky; top:8px; max-height:calc(100vh - 16px); display:flex; flex-direction:column; border:1px solid var(--border); border-radius:var(--radius); background:var(--surface); padding:10px 12px; }
+    @media (max-width: 1150px) { .sms-panneau { position:static; max-height:none; } }
+    .sms-panneau-tete { display:flex; justify-content:space-between; align-items:center; gap:8px; font-size:16px; }
+    .sms-panneau-filtre { font-size:13px; display:flex; gap:6px; align-items:center; margin-top:6px; }
+    .sms-panneau-liste { overflow:auto; display:flex; flex-direction:column; gap:8px; }
+    .smsp-item { border:1px solid var(--border); border-radius:var(--radius-sm); padding:8px 10px; }
+    .smsp-item.recent { border-left:4px solid #cd3c14; }
+    .smsp-item.saisi { opacity:.6; }
+    .smsp-tete { font-size:13px; color:var(--text-muted); display:flex; gap:6px; align-items:center; flex-wrap:wrap; }
+    .smsp-tete strong { color:var(--text); font-size:15px; }
+    .smsp-ok { background:var(--ok-soft); color:var(--ok); border-radius:999px; padding:1px 8px; font-size:12px; font-weight:700; }
+    .smsp-texte { font-size:14px; white-space:pre-wrap; word-break:break-word; margin:4px 0; }
+    .smsp-props { display:flex; flex-direction:column; gap:4px; }
+    .smsp-prop { text-align:left; border:1px solid var(--primary); background:var(--primary-soft); color:var(--text); border-radius:6px; padding:6px 8px; font-size:14px; font-weight:600; cursor:pointer; }
+    .smsp-prop:hover { background:var(--primary); color:#fff; }
+    .smsp-prop.attention { border-color:var(--warning); background:var(--warning-soft); }
+    .smsp-prop.actif { outline:3px solid var(--primary); }
+    .smsp-prop.fait { border-color:var(--ok); background:var(--ok-soft); color:var(--ok); }
+    .smsp-vide { color:var(--text-muted); font-size:14px; padding:12px 0; text-align:center; }
+    .rempli-sms { animation:rempliSms 1.2s ease-out; }
+    @keyframes rempliSms { 0% { box-shadow:0 0 0 4px var(--primary); } 100% { box-shadow:0 0 0 0 transparent; } }
+</style>
 @endsection
 
 @push('scripts')
 <script>window.SAISIE = @json($clientData);</script>
-<script src="{{ asset('js/saisie.js') }}?v=35" defer></script>
+<script src="{{ asset('js/saisie.js') }}?v=36" defer></script>
+@if ($panneauSms)
+    <script src="{{ asset('js/sms-analyse.js') }}?v=1" defer></script>
+    <script src="{{ asset('js/sms-panneau.js') }}?v=1" defer data-url="{{ route('sms.jour') }}" data-user="{{ $user->id }}"></script>
+@endif
 @endpush

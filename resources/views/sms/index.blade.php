@@ -92,8 +92,10 @@
                             // Numéro de l'expéditeur sur 8 chiffres (« +22376000001 » → « 76000001 ») pour préremplir la saisie
                             $chiffresExp = preg_replace('/\D/', '', $sms->expediteur);
                         @endphp
-                        <div class="sms-actions no-print">
-                            <button type="button" class="btn btn-sm btn-primary btn-saisir-sms"
+                        {{-- Les opérations proposées (lues dans le SMS) sont ajoutées par le script avant ce bouton --}}
+                        <div class="sms-actions no-print" data-id="{{ $sms->id }}" data-expediteur="{{ $sms->expediteur }}"
+                             data-heure="{{ $sms->recu_le->format('H:i') }}" data-message="{{ $sms->message }}">
+                            <button type="button" class="btn btn-sm btn-primary btn-saisir-sms btn-saisie-libre"
                                     data-id="{{ $sms->id }}" data-pdv="{{ strlen($chiffresExp) >= 8 ? substr($chiffresExp, -8) : '' }}"
                                     data-titre="{{ $sms->recu_le->format('H:i') }} · {{ $sms->expediteur }}" data-message="{{ $sms->message }}">Saisir l'opération</button>
                         </div>
@@ -128,6 +130,8 @@
 <style>
     .sms-actions { margin-top:8px; }
     .sms-item.saisi { opacity:.75; }
+    .sms-actions { display:flex; flex-wrap:wrap; gap:6px; }
+    .btn-prop-attention { background:var(--warning-soft); border-color:var(--warning); color:var(--text); }
     .sms-badge-saisi { background:var(--ok-soft); color:var(--ok); border-radius:999px; padding:2px 8px; font-size:12px; font-weight:700; }
     .saisie-modal { position:fixed; inset:0; z-index:9000; background:rgba(0,0,0,.55); display:flex; align-items:center; justify-content:center; padding:12px; }
     .saisie-modal[hidden] { display:none; }
@@ -139,6 +143,7 @@
 </style>
 
 @push('scripts')
+<script src="{{ asset('js/sms-analyse.js') }}?v=1"></script>
 <script>
 (function () {
   var modal = document.getElementById('saisieModal');
@@ -155,30 +160,65 @@
     if (l.indexOf(id) < 0) l.push(id);
     try { localStorage.setItem(CLE_SAISIS, JSON.stringify(l.slice(-1000))); } catch (e) {}
   }
+  // Opérations lues dans chaque SMS (sms-analyse.js) : un bouton par opération, qui ouvre la saisie préremplie
+  function ajouterPropositions() {
+    if (!window.SmsAnalyse) return;
+    document.querySelectorAll('.sms-actions[data-id]:not([data-analyse])').forEach(function (zone) {
+      zone.setAttribute('data-analyse', '1');
+      var props = window.SmsAnalyse.analyser({
+        expediteur: zone.getAttribute('data-expediteur'), message: zone.getAttribute('data-message'), heure: zone.getAttribute('data-heure'),
+      });
+      var libre = zone.querySelector('.btn-saisie-libre');
+      props.forEach(function (p, i) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn btn-sm btn-saisir-sms btn-prop' + (p.rectification || p.aVerifier ? ' btn-prop-attention' : ' btn-primary');
+        b.setAttribute('data-id', zone.getAttribute('data-id'));
+        b.setAttribute('data-cle', zone.getAttribute('data-id') + ':' + i);
+        b.setAttribute('data-params', window.SmsAnalyse.parametresSaisie(p));
+        b.setAttribute('data-titre', libre.getAttribute('data-titre'));
+        b.setAttribute('data-message', zone.getAttribute('data-message'));
+        b.textContent = 'Saisir : ' + p.libelle;
+        zone.insertBefore(b, libre);
+      });
+      if (props.length) { libre.textContent = 'Autre saisie'; libre.classList.remove('btn-primary'); }
+    });
+  }
+
   // SMS déjà saisis depuis ce poste : repère « ✓ Saisi » (aide-mémoire de l'agent, rien n'est bloqué)
   function marquerSaisis() {
+    ajouterPropositions();
     var l = lireSaisis();
-    document.querySelectorAll('.btn-saisir-sms').forEach(function (b) {
-      var article = b.closest('.sms-item');
-      if (l.indexOf(b.getAttribute('data-id')) >= 0 && article && !article.classList.contains('saisi')) {
+    document.querySelectorAll('.sms-actions[data-id]').forEach(function (zone) {
+      var article = zone.closest('.sms-item');
+      var props = zone.querySelectorAll('.btn-prop');
+      props.forEach(function (b) {
+        if (l.indexOf(b.getAttribute('data-cle')) >= 0 && b.textContent.indexOf('✓') !== 0) {
+          b.textContent = '✓ ' + b.textContent.replace(/^Saisir : /, '');
+          b.classList.remove('btn-primary');
+        }
+      });
+      var toutes = props.length > 0 && Array.prototype.every.call(props, function (b) { return l.indexOf(b.getAttribute('data-cle')) >= 0; });
+      if ((toutes || l.indexOf(zone.getAttribute('data-id')) >= 0) && article && !article.classList.contains('saisi')) {
         article.classList.add('saisi');
         var badge = document.createElement('span');
         badge.className = 'sms-badge-saisi'; badge.textContent = '✓ Saisi';
         var entete = article.querySelector('.sms-entete');
         if (entete) entete.appendChild(badge);
-        b.textContent = 'Saisir une autre opération';
-        b.classList.remove('btn-primary');
+        var libre = zone.querySelector('.btn-saisie-libre');
+        if (libre) { libre.textContent = 'Saisir une autre opération'; libre.classList.remove('btn-primary'); }
       }
     });
   }
   window.smsMarquerSaisis = marquerSaisis;
 
   function ouvrir(bouton) {
-    smsOuvert = bouton.getAttribute('data-id');
+    smsOuvert = bouton.getAttribute('data-cle') || bouton.getAttribute('data-id');
     document.getElementById('saisieModalTitre').textContent = "Saisir l'opération — SMS de " + bouton.getAttribute('data-titre');
     document.getElementById('saisieModalSms').textContent = bouton.getAttribute('data-message');
+    var params = bouton.getAttribute('data-params');
     var pdv = bouton.getAttribute('data-pdv');
-    cadre.src = URL_SAISIE + '?embed=1' + (pdv ? '&pdv=' + encodeURIComponent(pdv) : '');
+    cadre.src = URL_SAISIE + '?embed=1' + (params ? '&' + params : (pdv ? '&pdv=' + encodeURIComponent(pdv) : ''));
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
   }

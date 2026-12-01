@@ -350,5 +350,40 @@
     }, 4000);
   });
 
+  /* Remplissage depuis un SMS (panneau « SMS du jour ») : l'agent vérifie puis enregistre lui-même,
+     avec les contrôles habituels (PDV inconnu, montant en milliers, doublon, dette…). */
+  window.saisieRemplir = function (s) {
+    const tiles = D.tiles || {};
+    const cur = tile();
+    if (s.tile && tiles[s.tile]) {
+      // Un retour est déjà choisi (espèces, paiement en UV, doublon) : on garde le choix de l'agent
+      const dejaRetour = cur && (cur.type_op === 'retour_uv' || cur.type_op === 'annulation_uv') && tiles[s.tile].type_op === 'retour_uv';
+      if (!dejaRetour) selectTile(s.tile, false);
+    } else if (s.pdv && cur && !cur.needs_pdv) {
+      selectTile('achat_uv:especes', false); // opération hors PDV choisie : on revient sur une opération PDV
+    }
+    const t = tile();
+    if (t && t.needs_pdv) {
+      pdvInput.value = s.pdv ? fmtPdv(String(s.pdv)) : '';
+      pdvNewInput.value = '';
+      pdvCheck();
+    }
+    montantInput.value = s.montant ? spaced(Number(s.montant)) : '';
+    confirmInput.value = '';
+    const heure = $('heureInput');
+    const ref = $('refInput');
+    if (heure) heure.value = s.heure || '';
+    if (ref) ref.value = s.ref || '';
+    if ((s.heure || s.ref) && heure) heure.closest('details')?.setAttribute('open', '');
+    refresh();
+    [pdvInput, montantInput].forEach((el) => {
+      el.classList.remove('rempli-sms');
+      void el.offsetWidth; // relance l'animation
+      el.classList.add('rempli-sms');
+    });
+    form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    ((t && t.needs_pdv && !s.pdv) ? pdvInput : montantInput).focus();
+  };
+
   selectTile(tileInput.value, false);
 })();

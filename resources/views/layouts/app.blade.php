@@ -19,7 +19,7 @@
         </style>
     @endif
 </head>
-<body class="{{ $modeIntegre ? 'mode-integre' : '' }}">
+<body class="{{ $modeIntegre ? 'mode-integre' : '' }}" data-succes="{{ session('success') ? '1' : '0' }}">
 <div class="app-shell">
 
     <!-- En-tête noir style Orange (barre utilitaire + navigation) -->
