@@ -322,21 +322,50 @@ final class Caisse
 
     /** Libellés des onglets du menu principal. */
     public const ONGLETS = [
-        'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'journal' => 'Journal', 'validation' => 'Validation', 'sessions' => 'Sessions',
+        'saisie' => 'Saisie', 'sms' => 'SMS reçus', 'demandes' => 'Demandes', 'journal' => 'Journal', 'validation' => 'Validation', 'sessions' => 'Sessions',
         'pdv' => 'Comptes PDV', 'rapprochement' => 'Rapprochement', 'reclamations' => 'Réclamations',
         'bilan' => 'Bilan', 'tableau' => 'Tableau de bord',
     ];
 
-    /** Onglets visibles par rôle (ordre de la barre de navigation). */
+    /**
+     * Onglets visibles par rôle (ordre de la barre de navigation).
+     * SMS reçus, Journal, Rapprochement et Réclamations n'y sont plus : menu allégé, ces pages sont
+     * dans Paramètres › Suivi (voir partials/settings-tabs).
+     */
     public static function tabsForRole(?string $role): array
     {
         return match ($role) {
-            'agent_saisie' => ['saisie', 'sms', 'journal'],
+            'agent_saisie' => ['saisie', 'demandes'],
+            // Commercial (compte web, dépannage sans l'application) : sa saisie et ses opérations du jour
             'commercial'   => ['saisie', 'journal'],
-            'consulter'    => ['bilan', 'tableau', 'journal', 'pdv', 'sessions', 'reclamations'],
-            'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
-            default        => ['saisie', 'sms', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
+            'consulter'    => ['bilan', 'tableau', 'demandes', 'pdv', 'sessions'],
+            'tete_de_pont' => ['validation', 'demandes', 'sessions', 'saisie', 'pdv', 'bilan'],
+            default        => ['saisie', 'demandes', 'validation', 'sessions', 'pdv', 'bilan', 'tableau'],
         };
+    }
+
+    /** Accès aux SMS reçus (page, alerte des nouveaux SMS, panneau « SMS du jour » de la saisie) : mêmes rôles que la route. */
+    public static function accesSms(?string $role): bool
+    {
+        return in_array('sms', array_column(self::pagesSuivi($role), 0), true);
+    }
+
+    /** Pages de suivi rangées dans Paramètres › Suivi, selon les droits des routes (rôles autorisés). */
+    public static function pagesSuivi(?string $role): array
+    {
+        $pages = [
+            'sms' => ['SMS reçus', ['admin', 'tete_de_pont', 'agent_saisie']],
+            'journal' => ['Journal', ['admin', 'tete_de_pont', 'agent_saisie', 'consulter']],
+            'rapprochement' => ['Rapprochement', ['admin', 'tete_de_pont']],
+            'reclamations' => ['Réclamations', ['admin', 'tete_de_pont', 'consulter']],
+        ];
+        $visibles = [];
+        foreach ($pages as $route => [$libelle, $roles]) {
+            if (in_array($role, $roles, true)) {
+                $visibles[] = [$route, $libelle];
+            }
+        }
+        return $visibles;
     }
 
     public static function defaultRouteForRole(?string $role): string

@@ -17,7 +17,7 @@ Version **Laravel 12** (PHP 8.2+, PostgreSQL), **sans mode hors ligne** : chaque
 
 Saisie (10 types d'opérations), journal (filtres, export CSV), validation, sessions (ouverture, clôture, fiche imprimable),
 comptes PDV (dettes, retards, relevé), rapprochement opérateur (.xlsx/.csv lu dans le navigateur), réclamations,
-bilan crédit/débit, tableau de bord (écarts cumulés), administration (têtes de pont, utilisateurs, annuaire PDV avec import, audit).
+demandes des commerciaux (application mobile + SMS Orange), bilan crédit/débit, tableau de bord (écarts cumulés), administration (têtes de pont, utilisateurs, annuaire PDV avec import, audit).
 
 Profils : **Administrateur**, **Tête de pont**, **Agent de saisie**, **Consultation** (lecture seule).
 
@@ -106,6 +106,30 @@ migre, reconstruit les caches, remet le site en ligne puis lance le diagnostic.
 Une session d'un jour précédent encore ouverte **bloque la saisie** à partir de 04:00
 (`CAISSE_HEURE_BASCULE` dans `.env`). La tête de pont valide ou annule les opérations en attente,
 clôture la session, puis ouvre celle du jour.
+
+### Application des commerciaux et SMS Orange
+Les commerciaux envoient leurs demandes d'**achat UV** et de **retrait** depuis l'application Android
+**SYDRACI Commercial** ([commercial-android/README.md](commercial-android/README.md)). Chaque demande est
+enregistrée (page **Demandes** : filtre par date, commercial et type, tableau des numéros chargés ou retirés,
+validation ou rejet par la tête de pont, export) et un SMS part chez la tête de pont par l'**API SMS Orange**.
+Le bouton **Versement** (app 1.4) annonce des espèces remises à la tête de pont : montant seul, sans PDV, validé dans Demandes, hors contrôle opérateur.
+Chaque tête de pont règle ce SMS dans *Paramètres › App commerciaux* : le recevoir ou non, et sur quel numéro (par défaut le sien).
+
+Identifiants Orange (portail développeur Orange, application « SMS Mali ») : **Paramètres › SMS Orange**
+(administrateur) — Client ID, secret (chiffré en base, jamais réaffiché), numéro et nom d'expéditeur, bouton
+« Envoyer un SMS de test », interrupteur d'envoi et renvoi des SMS non partis. À défaut, la caisse lit le `.env` :
+```bash
+ORANGE_CLIENT_ID=...
+ORANGE_CLIENT_SECRET=...
+ORANGE_SENDER_NUMBER=2230000      # numéro expéditeur fourni par Orange
+ORANGE_SENDER_NAME=SYDRACI        # nom d'expéditeur validé par Orange (facultatif)
+```
+Sans ces valeurs, les demandes sont enregistrées mais aucun SMS ne part (« SMS désactivé »).
+Le numéro de la tête de pont (fiche tête de pont) reçoit les SMS. Un SMS en échec est renvoyé toutes les
+5 minutes pendant 24 h (5 essais) par `php artisan demandes:renvoyer-sms`, lancé par la tâche Cron ci-dessus.
+Accès des téléphones : *Paramètres › App commerciaux* (numéro du commercial ; à la première ouverture il reçoit un code d'activation par SMS et choisit son code PIN à 4 chiffres ; 3 codes faux bloquent, la tête de pont réinitialise).
+
+Contrôle du lendemain (administrateur seul) : *Demandes › Contrôle opérateur* (`/admin/controle-operateur`). L'admin importe le relevé Excel de l'opérateur de la veille ; le fichier est lu dans le navigateur et chaque demande est déclarée conforme, en écart de montant ou absente du relevé. Une demande validée en écart ou absente ouvre une réclamation au nom du commercial ; un réimport remplace les résultats sans doubler les réclamations.
 
 ### Imprimante ticket (agent « Caisse UV Print »)
 Pour imprimer les tickets **sans fenêtre d'impression** (avec coupe du papier et tiroir-caisse),
