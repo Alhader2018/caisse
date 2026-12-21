@@ -143,10 +143,16 @@ class SmsRelaisTest extends TestCase
             ->assertDontSee('SMS de la veille')
             ->assertDontSee('SMS de l autre tete de pont')
             ->assertDontSee('SMS du jeton global')
-            ->assertSee('Dernier SMS reçu il y a 4 minutes')
-            ->assertDontSee('<form method="post" action="' . url('/sms'), false);
-        // Le plus récent en premier, et seul le SMS de moins de 10 min est surligné
+            ->assertSee('Dernier SMS reçu il y a 4 minutes');
+        // Le texte des SMS ne se modifie pas : le seul envoi possible est le statut « traité »
         $html = $page->getContent();
+        preg_match_all('#<form method="post" action="([^"]*)"#', $html, $formulaires);
+        foreach ($formulaires[1] as $action) {
+            if (str_starts_with($action, url('/sms'))) {
+                $this->assertMatchesRegularExpression('#/sms-recus/\d+/traite$#', $action);
+            }
+        }
+        // Le plus récent en premier, et seul le SMS de moins de 10 min est surligné
         $this->assertLessThan(strpos($html, 'Retour de 7.500'), strpos($html, 'Depot de 25 000'));
         $this->assertSame(1, substr_count($html, 'sms-item recent'));
 
@@ -493,6 +499,60 @@ class SmsRelaisTest extends TestCase
         $this->assertMatchesRegularExpression('#id="refInput"[^>]*value="MP1"#', $html);
         // Page SMS : données utilisées pour lire les opérations dans chaque SMS
         $this->actingAs($agent)->get('/sms-recus')->assertSee('data-expediteur="+22378976000"', false)->assertSee('js/sms-analyse.js', false);
+    }
+
+    public function test_sms_groupes_par_contact_traites_et_non_traites(): void
+    {
+        $tdp = User::factory()->create(['username' => 'tdp', 'role' => 'tete_de_pont', 'tete_de_pont_id' => $this->t1->id]);
+        $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
+        $autre = User::factory()->create(['username' => 'agent2', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t2->id]);
+        \App\Models\Pdv::create(['numero' => '76000001', 'responsable' => 'Awa Traoré', 'actif' => true]);
+        \App\Models\Pdv::create(['numero' => '76000002', 'responsable' => 'Moussa Diarra', 'actif' => true]);
+        $this->envoyer($this->sms(['expediteur' => '+22376000001', 'message' => 'Retour 50.000 awa', 'recu_le' => '2026-11-30T09:00:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => '+22376000001', 'message' => 'Retour 20.000 awa', 'recu_le' => '2026-11-30T09:10:00Z']), $this->jeton1);
+        $this->envoyer($this->sms(['expediteur' => '+22376000002', 'message' => 'Retour 30.000 moussa', 'recu_le' => '2026-11-30T09:20:00Z']), $this->jeton1);
+        $awa1 = SmsRecu::where('message', 'Retour 50.000 awa')->firstOrFail();
+        $moussa = SmsRecu::where('message', 'Retour 30.000 moussa')->firstOrFail();
+
+        // Par défaut : non traités, groupés par contact (nom de l'annuaire)
+        $html = $this->actingAs($agent)->get('/sms-recus')->assertOk()->getContent();
+        $this->assertStringContainsString('Awa Traoré', $html);
+        $this->assertStringContainsString('Moussa Diarra', $html);
+        $this->assertSame(2, substr_count($html, 'class="sms-groupe '));
+        $this->assertStringContainsString('2 à traiter', $html);
+        $this->assertMatchesRegularExpression('#Non traités <span class="sms-statut-nb">3</span>#', $html);
+
+        // Opération saisie depuis le SMS : il passe en « traité », lié à l'opération
+        $this->actingAs($tdp)->post(route('sessions.open'), ['solde_ouv_especes' => '500000', 'solde_ouv_uv' => '0']);
+        $this->actingAs($agent)->get('/saisie?embed=1&sms=' . $awa1->id)->assertSee('name="sms_id" id="smsIdInput" value="' . $awa1->id . '"', false);
+        $this->actingAs($agent)->post(route('operations.store'), [
+            'tile' => 'retour_uv:especes', 'montant' => '50000', 'montant_confirme' => '50000',
+            'pdv_numero' => '76000001', 'embed' => '1', 'sms_id' => (string) $awa1->id,
+        ])->assertSessionMissing('error');
+        $awa1->refresh();
+        $this->assertTrue($awa1->estTraite());
+        $this->assertSame(\App\Models\Operation::latest('id')->value('id'), $awa1->operation_id);
+        $this->assertSame($agent->id, $awa1->traite_par);
+
+        // Marquage à la main (SMS sans opération), puis annulation
+        $this->actingAs($agent)->postJson(route('sms.traiter', $moussa), ['traite' => 1])->assertOk()->assertJsonPath('traite', true);
+        $this->assertTrue($moussa->fresh()->estTraite());
+        $html = $this->actingAs($agent)->get('/sms-recus')->getContent();
+        $this->assertStringNotContainsString('Retour 50.000 awa', $html);
+        $this->assertStringNotContainsString('Moussa Diarra', $html);      // contact entièrement traité
+        $this->assertStringContainsString('Retour 20.000 awa', $html);
+        $this->actingAs($agent)->get('/sms-recus?statut=traites')->assertSee('Retour 50.000 awa')->assertSee('Retour 30.000 moussa')
+            ->assertSee('Tout traité')->assertSee('(opération saisie)')->assertDontSee('Retour 20.000 awa');
+        $this->actingAs($agent)->get('/sms-recus?statut=tous')->assertSee('Retour 50.000 awa')->assertSee('Retour 20.000 awa');
+        $this->actingAs($agent)->post(route('sms.traiter', $moussa), ['traite' => 0])->assertRedirect();
+        $this->assertFalse($moussa->fresh()->estTraite());
+
+        // Panneau « SMS du jour » : statut partagé
+        $this->actingAs($agent)->getJson(route('sms.jour'))->assertJsonPath('sms.2.traite', true)->assertJsonPath('sms.0.traite', false);
+
+        // Cloisonnement : SMS d'une autre tête de pont introuvable ; un faux sms_id n'a aucun effet
+        $this->actingAs($autre)->postJson(route('sms.traiter', $moussa), ['traite' => 1])->assertNotFound();
+        $this->assertFalse($moussa->fresh()->estTraite());
     }
 
     public function test_droits_sur_les_telephones(): void

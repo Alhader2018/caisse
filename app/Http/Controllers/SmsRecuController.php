@@ -30,6 +30,7 @@ class SmsRecuController extends Controller
 
         $query = SmsRecu::query()
             ->visiblesPour($user, $tdpId)
+            ->with('traitePar:id,nom')
             ->whereBetween('recu_le', [$date . ' 00:00:00', $date . ' 23:59:59'])
             ->orderByDesc('recu_le')->orderByDesc('id');
 
@@ -41,12 +42,46 @@ class SmsRecuController extends Controller
         $tous = $request->boolean('tous');
         $sms = $query->limit(5000)->get();
         [$annuaire, $autres] = $sms->partition(fn (SmsRecu $s) => $s->estDeLAnnuaire());
-        $smsList = ($tous ? $sms : $annuaire)->take(500)->values();
+        $visibles = ($tous ? $sms : $annuaire)->values();
+
+        // Statut : non traités (par défaut), traités, ou tous
+        $statut = in_array($request->query('statut'), ['non_traites', 'traites', 'tous'], true) ? $request->query('statut') : 'non_traites';
+        $compteurs = [
+            'non_traites' => $visibles->filter(fn (SmsRecu $s) => !$s->estTraite())->count(),
+            'traites' => $visibles->filter(fn (SmsRecu $s) => $s->estTraite())->count(),
+            'tous' => $visibles->count(),
+        ];
+        $smsList = $visibles->filter(fn (SmsRecu $s) => match ($statut) {
+            'non_traites' => !$s->estTraite(),
+            'traites' => $s->estTraite(),
+            default => true,
+        })->take(500)->values();
+
+        // Regroupement par contact (numéro sur 8 chiffres, nom de l'annuaire) : contacts ayant des SMS à traiter
+        // d'abord, puis le plus récent en tête ; dans un contact, les SMS non traités d'abord, du plus récent au plus ancien.
+        $contacts = self::contactsConnus();
+        $groupes = $smsList->groupBy(fn (SmsRecu $s) => $s->cleContact())
+            ->map(function ($liste, $cle) use ($contacts) {
+                $liste = $liste->sortBy([fn ($a, $b) => $a->estTraite() <=> $b->estTraite(), fn ($a, $b) => $b->recu_le <=> $a->recu_le])->values();
+                return [
+                    'cle' => (string) $cle,
+                    'nom' => $contacts[$cle] ?? null,
+                    'numero' => $liste->first()->expediteur,
+                    'sms' => $liste,
+                    'non_traites' => $liste->filter(fn (SmsRecu $s) => !$s->estTraite())->count(),
+                    'dernier' => $liste->max('recu_le'),
+                ];
+            })
+            ->sortBy([fn ($a, $b) => ($b['non_traites'] > 0) <=> ($a['non_traites'] > 0), fn ($a, $b) => $b['dernier'] <=> $a['dernier']])
+            ->values();
 
         $dernier = SmsRecu::where('tete_de_pont_id', $tdpId ?? 0)->max('recu_le');
         $tdp = $tdpId ? TeteDePont::find($tdpId) : null;
 
         return view('sms.index', [
+            'groupes' => $groupes,
+            'statut' => $statut,
+            'compteurs' => $compteurs,
             'tdpNom' => $tdp?->nom ?? '',
             // Santé du relais : dernier contact de chaque téléphone (SMS ou signal de vie), pas le dernier SMS,
             // pour ne pas alerter à tort la nuit ou pendant une période calme
@@ -87,6 +122,24 @@ class SmsRecuController extends Controller
         return response()->json(['dernier_id' => $dernierId, 'sms' => $sms])->header('Cache-Control', 'no-store');
     }
 
+    /**
+     * Marquer un SMS traité / non traité à la main (SMS sans opération à saisir, ou erreur de marquage).
+     * Mêmes droits que la consultation : SMS de sa tête de pont ; le profil Consultation ne modifie rien.
+     */
+    public function traiter(Request $request, SmsRecu $sms)
+    {
+        $user = $request->user();
+        abort_unless(SmsRecu::query()->visiblesPour($user, Context::tdpId($user))->whereKey($sms->id)->exists(), 404);
+        abort_if($user->isConsulter(), 403);
+
+        $traite = $request->boolean('traite');
+        $sms->marquerTraite($traite, $user);
+        if ($request->expectsJson()) {
+            return response()->json(['id' => $sms->id, 'traite' => $traite]);
+        }
+        return back()->with('success', $traite ? 'SMS marqué traité.' : 'SMS remis dans les SMS à traiter.');
+    }
+
     /** SMS du jour (texte complet) pour le panneau de la page Saisie : mêmes droits que la page SMS reçus. */
     public function jour(Request $request): JsonResponse
     {
@@ -102,6 +155,7 @@ class SmsRecuController extends Controller
                 'expediteur' => $s->expediteur,
                 'message' => $s->message,
                 'recent' => $s->recu_le->gte(now()->subMinutes(10)),
+                'traite' => $s->estTraite(),
             ]);
         return response()->json(['sms' => $sms])->header('Cache-Control', 'no-store');
     }

@@ -273,6 +273,38 @@ class CaisseService
         }
     }
 
+    /**
+     * Après la clôture des espèces, la caisse est figée : toute opération qui fait entrer ou sortir du cash
+     * (saisie, modification, validation, annulation) est refusée. Les opérations sans espèces restent possibles.
+     */
+    private function assertEspecesOuvertes(SessionCaisse $s, string $type, string $reglement): void
+    {
+        if ($s->especesCloturees() && Caisse::mouvementEspeces($type, $reglement)) {
+            $j = \Illuminate\Support\Carbon::parse($s->journeeIso())->format('d/m/Y');
+            throw new CaisseException("Espèces clôturées pour la journée du {$j} : « " . Caisse::fullLabel($type, $reglement)
+                . " » touche la caisse. Seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture de la journée suivante.");
+        }
+    }
+
+    /**
+     * Fermeture définitive d'une session dont les espèces sont clôturées (à l'ouverture de la journée suivante) :
+     * le stock UV de fermeture est le théorique, les opérations UV étant contrôlées par le relevé de l'opérateur.
+     */
+    private function fermerSession(SessionCaisse $s): void
+    {
+        $pending = Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->count();
+        if ($pending > 0) {
+            throw new CaisseException("La journée du {$s->journeeIso()} a encore {$pending} opération(s) en attente : validez-les ou annulez-les (onglet Validation) avant d'ouvrir la nouvelle journée.");
+        }
+        $theoUv = $this->summary($s)['theorique_uv'];
+        $s->update([
+            'statut'        => 'fermee',
+            'theorique_uv'  => $theoUv,
+            'solde_ferm_uv' => $theoUv,
+            'ecart_uv'      => 0,
+        ]);
+    }
+
     /* ==================== Sessions ==================== */
 
     public function openSessionFor(User $user, int $tdpId, int $ouvEsp, int $ouvUv, ?string $motif): SessionCaisse
@@ -292,9 +324,15 @@ class CaisseService
             $stillOpen = $this->openSession($tdpId);
             if ($stillOpen) {
                 if ($stillOpen->journeeIso() === $today) {
-                    throw new CaisseException('La session du jour est déjà ouverte.');
+                    throw new CaisseException($stillOpen->especesCloturees()
+                        ? "Une seule session par jour : les espèces du {$today} sont déjà clôturées. Les opérations sans espèces restent possibles dans cette session."
+                        : 'La session du jour est déjà ouverte.');
                 }
-                throw new CaisseException("La session du {$stillOpen->journeeIso()} n'a pas été clôturée. Clôturez-la avant d'ouvrir la journée.");
+                if (!$stillOpen->especesCloturees()) {
+                    throw new CaisseException("Les espèces de la journée du {$stillOpen->journeeIso()} n'ont pas été clôturées. Clôturez-les avant d'ouvrir la journée.");
+                }
+                // Espèces de la veille déjà comptées : la session est fermée maintenant, avant l'ouverture du jour
+                $this->fermerSession($this->lockSession($stillOpen->id));
             }
             if ($this->sessionForDay($tdpId, $today)) {
                 throw new CaisseException("Une seule session par jour : la journée du {$today} est déjà clôturée.");
@@ -380,7 +418,7 @@ class CaisseService
             Reclamation::whereIn('operation_id', $tous)->update(['operation_id' => null]);
             Operation::withTrashed()->whereIn('id', $tous)->forceDelete();
 
-            $rouverte = !$s->isOpen();
+            $rouverte = !$s->isOpen() || $s->especesCloturees();
             if ($rouverte) {
                 $s->forceFill([
                     'statut' => 'ouverte', 'closed_at' => null, 'closed_by' => null,
@@ -398,55 +436,56 @@ class CaisseService
         });
     }
 
-    public function closeSession(User $user, SessionCaisse $session, int $fermEsp, int $fermUv, ?string $note): SessionCaisse
+    /**
+     * Clôture du soir : SEULES les espèces sont comptées et figées (écart espèces calculé). La session reste
+     * ouverte aux opérations sans espèces — tracées par le relevé de l'opérateur — jusqu'à l'ouverture de la
+     * journée suivante, qui la ferme automatiquement.
+     */
+    public function closeSession(User $user, SessionCaisse $session, int $fermEsp, ?string $note): SessionCaisse
     {
         if (!$user->canManage()) {
-            throw new CaisseException('Seule la tête de pont peut clôturer la journée.');
+            throw new CaisseException('Seule la tête de pont peut clôturer les espèces.');
         }
         $this->assertTdpAccess($user, (int) $session->tete_de_pont_id);
-        if ($fermEsp < 0 || $fermUv < 0) {
-            throw new CaisseException('Les soldes de fermeture doivent être positifs ou nuls.');
+        if ($fermEsp < 0) {
+            throw new CaisseException('Le solde espèces compté doit être positif ou nul.');
         }
 
-        return DB::transaction(function () use ($user, $session, $fermEsp, $fermUv, $note) {
+        return DB::transaction(function () use ($user, $session, $fermEsp, $note) {
             $s = $this->lockSession($session->id);
-            if (!$s->isOpen()) {
-                throw new CaisseException('Cette session est déjà clôturée.');
+            if (!$s->isOpen() || $s->especesCloturees()) {
+                throw new CaisseException('Les espèces de cette session sont déjà clôturées.');
             }
-            $pending = Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->count();
+            // Seules les saisies en attente qui touchent la caisse bloquent le comptage
+            $pending = Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->get(['type_op', 'reglement'])
+                ->filter(fn ($o) => Caisse::mouvementEspeces($o->type_op, $o->reglement))->count();
             if ($pending > 0) {
-                throw new CaisseException("Clôture impossible : {$pending} opération(s) en attente. Validez-les ou annulez-les d'abord.");
+                throw new CaisseException("Clôture impossible : {$pending} opération(s) en espèces en attente. Validez-les ou annulez-les d'abord.");
             }
 
             $sum = $this->summary($s);
             $ecartEsp = $fermEsp - $sum['theorique_esp'];
-            $ecartUv = $fermUv - $sum['theorique_uv'];
             $note = trim((string) $note);
-            if (($ecartEsp !== 0 || $ecartUv !== 0) && mb_strlen($note) < 3) {
+            if ($ecartEsp !== 0 && mb_strlen($note) < 3) {
                 throw new CaisseException(
-                    'Écart constaté (espèces ' . Caisse::formatF($ecartEsp, true) . ', UV ' . Caisse::formatF($ecartUv, true)
-                    . ") : expliquez l'écart dans l'observation avant de clôturer."
+                    'Écart espèces constaté (' . Caisse::formatF($ecartEsp, true) . ") : expliquez l'écart dans l'observation avant de clôturer."
                 );
             }
 
             $s->update([
-                'statut'             => 'fermee',
                 'closed_at'          => now(),
                 'closed_by'          => $user->id,
                 'solde_ferm_especes' => $fermEsp,
-                'solde_ferm_uv'      => $fermUv,
                 'theorique_especes'  => $sum['theorique_esp'],
-                'theorique_uv'       => $sum['theorique_uv'],
                 'ecart_especes'      => $ecartEsp,
-                'ecart_uv'           => $ecartUv,
                 'note'               => $note !== '' ? $note : null,
             ]);
 
             AuditLog::record($user, 'session.close', 'session', $s->id,
-                "Clôture du {$s->journeeIso()} · Compté Esp " . Caisse::formatF($fermEsp) . ' / UV ' . Caisse::formatF($fermUv)
-                . ' · Écarts Esp ' . Caisse::formatF($ecartEsp, true) . ' / UV ' . Caisse::formatF($ecartUv, true)
+                "Clôture des espèces du {$s->journeeIso()} · Compté " . Caisse::formatF($fermEsp)
+                . ' · Théorique ' . Caisse::formatF($sum['theorique_esp']) . ' · Écart ' . Caisse::formatF($ecartEsp, true)
                 . ($note !== '' ? " — {$note}" : ''),
-                ['ferm_esp' => $fermEsp, 'ferm_uv' => $fermUv, 'theo_esp' => $sum['theorique_esp'], 'theo_uv' => $sum['theorique_uv'], 'ecart_esp' => $ecartEsp, 'ecart_uv' => $ecartUv],
+                ['ferm_esp' => $fermEsp, 'theo_esp' => $sum['theorique_esp'], 'ecart_esp' => $ecartEsp],
                 (int) $s->tete_de_pont_id
             );
 
@@ -485,13 +524,19 @@ class CaisseService
             }
             if ($this->isStale($open)) {
                 $j = \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y');
+                if ($open->especesCloturees()) {
+                    throw new CaisseException($user->isAgent()
+                        ? "Saisie bloquée : la journée du {$j} est terminée. Attendez l'ouverture de la session du jour par la tête de pont."
+                        : "Saisie bloquée : la journée du {$j} est terminée. Ouvrez la session du jour (celle du {$j} sera fermée automatiquement).");
+                }
                 throw new CaisseException($user->isAgent()
                     ? "Saisie bloquée : la session du {$j} n'a pas été clôturée par la tête de pont. Attendez la clôture et l'ouverture de la session du jour."
-                    : "Saisie bloquée : la session du {$j} est toujours ouverte. Validez ou annulez les opérations en attente, clôturez-la, puis ouvrez la session du jour.");
+                    : "Saisie bloquée : la session du {$j} est toujours ouverte. Validez ou annulez les opérations en attente, clôturez les espèces, puis ouvrez la session du jour.");
             }
             $s = $this->lockSession($open->id);
+            $this->assertEspecesOuvertes($s, $clean['type_op'], $clean['reglement']);
 
-            $statut = $user->isAgent() ? 'en_attente' : 'validee';
+            $statut =$user->isAgent() ? 'en_attente' : 'validee';
             $this->assertFunds($s, $clean['type_op'], $clean['reglement'], $clean['montant'], $user->isAgent(), null);
             $this->assertReferenceUnique($clean['reference_op'], null);
             $this->assertDebtCovers($clean, null);
@@ -585,6 +630,8 @@ class CaisseService
             if ($op->statut === 'annulee') {
                 throw new CaisseException('Une opération annulée ne peut plus être modifiée.');
             }
+            $this->assertEspecesOuvertes($s, (string) $op->type_op, (string) $op->reglement);
+            $this->assertEspecesOuvertes($s, $clean['type_op'], $clean['reglement']);
             if ($op->isTransfert()) {
                 throw new CaisseException("Transfert entre têtes de pont : il ne se modifie pas. Annulez-le (l'opération liée chez l'autre tête de pont est annulée aussi), puis refaites-le.");
             }
@@ -642,6 +689,7 @@ class CaisseService
             if ($op->statut !== 'en_attente') {
                 throw new CaisseException('Cette opération a déjà été traitée.');
             }
+            $this->assertEspecesOuvertes($s, (string) $op->type_op, (string) $op->reglement);
             $this->assertFunds($s, $op->type_op, $op->reglement, (int) $op->montant, false, $op->id);
             $op->update(['statut' => 'validee', 'validated_by' => $user->id, 'validated_at' => now()]);
             AuditLog::record($user, $op->isTransfert() ? 'operation.transfert_accepte' : 'operation.validate', 'operation', $op->id,
@@ -682,6 +730,7 @@ class CaisseService
             if ($op->statut === 'annulee') {
                 throw new CaisseException('Cette opération est déjà annulée.');
             }
+            $this->assertEspecesOuvertes($s, (string) $op->type_op, (string) $op->reglement);
             if ($op->statut === 'validee') {
                 $this->assertRemovalKeepsPositive($s, $op);
             }
@@ -734,6 +783,7 @@ class CaisseService
             if ($op->isTransfert()) {
                 throw new CaisseException('Transfert entre têtes de pont : utilisez « Refuser » ou « Annuler » avec un motif.');
             }
+            $this->assertEspecesOuvertes($s, (string) $op->type_op, (string) $op->reglement);
             if ((int) $op->created_by !== $user->id) {
                 throw new CaisseException($user->isAgent()
                     ? 'Vous ne pouvez supprimer que vos propres saisies.'

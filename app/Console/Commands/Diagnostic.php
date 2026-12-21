@@ -87,7 +87,7 @@ class Diagnostic extends Command
 
         /* ---------- Sessions de caisse ---------- */
         $this->section('Sessions de caisse');
-        $stale = SessionCaisse::where('statut', 'ouverte')->with('teteDePont')->get()->filter(fn ($s) => $caisse->isStale($s));
+        $stale = SessionCaisse::where('statut', 'ouverte')->with('teteDePont')->get()->filter(fn ($s) => $caisse->isStale($s) && !$s->especesCloturees()); // espèces clôturées : fermée à la prochaine ouverture
         $this->check($stale->isEmpty(), 'Aucune session de la veille restée ouverte',
             'Session(s) non clôturée(s), saisie bloquée : ' . $stale->map(fn ($s) => ($s->teteDePont?->nom ?? '#' . $s->tete_de_pont_id) . ' (' . $s->journeeIso() . ')')->implode(', '), true);
 

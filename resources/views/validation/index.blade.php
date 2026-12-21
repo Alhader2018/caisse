@@ -11,6 +11,7 @@
                 <span class="val-bal-chip">UV dispo : <strong>{{ $available ? fcfa($available['uv']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
             </div>
             <a class="val-ticket-chip {{ $ticketAuto ? 'on' : '' }}" href="{{ route('admin.ticket') }}" title="Changer dans Paramètres → Ticket de caisse">🖨 Ticket auto : {{ $ticketAuto ? 'activé' : 'désactivé' }}</a>
+            <button type="button" class="btn btn-sm btn-primary val-mode-caisse-btn" data-mode-caisse title="Plein écran tactile : grosses cartes, confirmation puis ticket à chaque validation">🖐 Mode caisse</button>
             <span id="valRefreshStatus" class="val-refresh-status" aria-live="polite"></span>
             <a class="btn btn-sm" data-val-refresh href="{{ route('validation', ['filtre' => $filter]) }}">Actualiser</a>
         </div>
@@ -71,6 +72,7 @@
                         <span class="vcard-type">{{ $op->shortLabel() }}</span>
                         <span class="badge badge-{{ Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span>
                     </div>
+                    @if ($op->createdBy)<div class="vcard-par">{{ $op->createdBy->nom }}</div>@endif
                     <div class="vcard-target">
                         <span class="val-pdv-number">{{ $op->target() }}</span>
                         @if ($op->pdv?->responsable)<span class="vcard-resp">{{ $op->pdv->responsable }}</span>@endif
@@ -87,7 +89,10 @@
 
                 <div class="vcard-actions no-print">
                     @if ($pending && $session)
-                        <form class="inline-form" data-val-action data-validate method="post" action="{{ route('operations.validate', $op) }}">@csrf
+                        <form class="inline-form" data-val-action data-validate method="post" action="{{ route('operations.validate', $op) }}"
+                              data-c-type="{{ $op->fullLabel() }}" data-c-cible="{{ $op->target() }}" data-c-resp="{{ $op->pdv?->responsable }}"
+                              data-c-par="{{ $op->createdBy?->nom }}" data-c-montant="{{ fcfa($op->montant) }}"
+                              data-c-alerte="{{ implode(' · ', array_filter([$petit, $warn])) }}" data-c-libelle="{{ $reception ? 'Accepter' : 'Valider' }}">@csrf
                             <button type="submit" class="btn-val-ok btn-val-big">{{ $reception ? '✓ Accepter' : '✓ Valider' }}</button>
                         </form>
                         <button type="button" class="btn-val-cancel" data-cancel="{{ route('operations.cancel', $op) }}" data-summary="{{ $op->shortLabel() }} · {{ $op->target() }} · {{ fcfa($op->montant) }}{{ $reception ? ' — refus du transfert (l\'envoi sera annulé)' : '' }}">{{ $reception ? 'Refuser' : 'Annuler' }}</button>
@@ -116,6 +121,23 @@
 </div>
 </section>
 
+<button type="button" class="mode-caisse-quitter no-print" data-mode-caisse-off>✕ Quitter le mode caisse</button>
+
+{{-- Mode caisse : confirmation en grand avant chaque validation, puis ticket POS --}}
+<dialog id="confirmValModal" class="modal modal-compact confirm-val">
+    <div class="modal-body">
+        <div class="cv-type" id="cvType"></div>
+        <div class="cv-cible"><span id="cvCible"></span> <span id="cvResp" class="cv-resp"></span></div>
+        <div class="cv-montant" id="cvMontant"></div>
+        <div class="cv-par" id="cvPar"></div>
+        <div class="vcard-alert" id="cvAlerte" hidden></div>
+        <div class="cv-actions">
+            <button type="button" class="btn-val-ok cv-ok" id="cvOk">✓ Confirmer et imprimer</button>
+            <button type="button" class="btn-clear-main cv-retour" data-close>Retour</button>
+        </div>
+    </div>
+</dialog>
+
 <dialog id="cancelOpModal" class="modal modal-compact">
     <div class="modal-header">
         <h2>Motif d'annulation</h2>
@@ -142,9 +164,43 @@
         </form>
     </div>
 </dialog>
+
+<style>
+    .vcard-par { display:none; }
+    .mode-caisse-quitter { display:none; }
+    /* ---------- Mode caisse (écran tactile de la tête de pont) ---------- */
+    html.mode-caisse .orange-header-band, html.mode-caisse .stale-session-bar, html.mode-caisse .val-toolbar,
+    html.mode-caisse .val-mode-caisse-btn, html.mode-caisse .val-ticket-chip, html.mode-caisse [data-val-refresh] { display:none !important; }
+    html.mode-caisse .mode-caisse-quitter { display:block; position:fixed; right:12px; bottom:12px; z-index:50; padding:12px 18px; border:0; border-radius:999px; background:#000; color:#fff; font:inherit; font-size:16px; font-weight:700; opacity:.8; }
+    html.mode-caisse .app-content-wrap { padding-top:10px; }
+    html.mode-caisse .val-bal-chip { font-size:18px; padding:8px 14px; }
+    html.mode-caisse .vcards { gap:14px; padding-bottom:70px; }
+    html.mode-caisse .vcard { grid-template-columns:minmax(0, 1fr) auto 300px; padding:18px 20px; border-left-width:8px; }
+    html.mode-caisse .vcard-par { display:block; font-size:20px; font-weight:800; color:var(--primary, #ff7900); margin-bottom:2px; }
+    html.mode-caisse .vcard-type { font-size:18px; }
+    html.mode-caisse .vcard-target .val-pdv-number { font-size:24px; }
+    html.mode-caisse .vcard-resp { font-size:18px; }
+    html.mode-caisse .vcard-amount .val-amount { font-size:32px; }
+    html.mode-caisse .btn-val-big { min-height:80px; font-size:22px; }
+    html.mode-caisse .btn-val-cancel { min-height:80px; font-size:17px; }
+    html.mode-caisse .vcard-validee, html.mode-caisse .vcard-annulee { display:none; }
+    html.mode-caisse .vcards-empty { padding:80px 12px; }
+    html.mode-caisse .vcards-empty strong { font-size:26px; }
+    @media (max-width: 900px) { html.mode-caisse .vcard { grid-template-columns:minmax(0, 1fr) auto; } }
+    .confirm-val { width:min(560px, 94vw); }
+    .confirm-val .modal-body { display:flex; flex-direction:column; gap:10px; text-align:center; padding:22px; }
+    .cv-type { font-size:20px; font-weight:800; }
+    .cv-cible { font-size:28px; font-weight:800; letter-spacing:.02em; }
+    .cv-resp { display:block; font-size:18px; font-weight:600; color:#3d3d3d; letter-spacing:0; }
+    .cv-montant { font-size:46px; font-weight:900; line-height:1.1; margin:6px 0; }
+    .cv-par { font-size:16px; color:var(--text-muted, #6b6b6b); }
+    .cv-actions { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin-top:10px; }
+    .cv-ok { min-height:84px; font-size:22px; font-weight:800; }
+    .cv-retour { min-height:84px; font-size:18px; }
+</style>
 @endsection
 
 @push('scripts')
 <script src="{{ asset('js/ticket-print.js') }}?v=1" defer></script>
-<script src="{{ asset('js/validation.js') }}?v=5" defer></script>
+<script src="{{ asset('js/validation.js') }}?v=6" defer></script>
 @endpush

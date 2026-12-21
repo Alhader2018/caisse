@@ -28,7 +28,15 @@ class SessionController extends Controller
         $todaySession = $tdp ? $this->caisse->sessionForDay($tdp->id, $today) : null;
         $prev = $tdp ? $this->caisse->previousClosedSession($tdp->id, $today) : null;
         $openSummary = $open ? $this->caisse->summary($open) : null;
-        $pendingCount = $open ? $open->operations()->where('statut', 'en_attente')->count() : 0;
+        $pending = $open ? $open->operations()->where('statut', 'en_attente')->get(['type_op', 'reglement']) : collect();
+        $pendingCount = $pending->count();
+        // Seules les saisies en attente qui touchent la caisse empêchent de clôturer les espèces
+        $pendingEspeces = $pending->filter(fn ($o) => Caisse::mouvementEspeces($o->type_op, $o->reglement))->count();
+        if ($open && $open->especesCloturees() && $open->journeeIso() < $today) {
+            // Espèces de la veille clôturées : sa session sera fermée à l'ouverture du jour, avec le stock UV théorique.
+            // Elle sert de référence aux soldes d'ouverture proposés (copie non enregistrée).
+            $prev = (clone $open)->forceFill(['solde_ferm_uv' => $openSummary['theorique_uv']]);
+        }
 
         $scope = $request->query('scope') === 'day' ? 'day' : 'all';
         $history = $tdp
@@ -47,7 +55,7 @@ class SessionController extends Controller
             : null;
         $nbOpsDerniere = $derniereId ? \App\Models\Operation::withTrashed()->where('session_caisse_id', $derniereId)->count() : 0;
 
-        return view('sessions.index', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'history', 'summaries', 'scope', 'derniereId', 'nbOpsDerniere'));
+        return view('sessions.index', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'pendingEspeces','history', 'summaries', 'scope', 'derniereId', 'nbOpsDerniere'));
     }
 
     public function open(Request $request)
@@ -69,15 +77,15 @@ class SessionController extends Controller
     public function close(Request $request, SessionCaisse $session)
     {
         $esp = Caisse::parseMontant($request->input('solde_ferm_especes'));
-        $uv = Caisse::parseMontant($request->input('solde_ferm_uv'));
-        if ($esp === null || $uv === null) {
-            throw new CaisseException('Saisissez les espèces comptées et le solde UV opérateur.');
+        if ($esp === null) {
+            throw new CaisseException('Saisissez les espèces comptées.');
         }
         if (!$request->boolean('confirm')) {
-            throw new CaisseException('Cochez la confirmation : la clôture est définitive pour la journée.');
+            throw new CaisseException('Cochez la confirmation : la clôture des espèces est définitive pour la journée.');
         }
-        $s = $this->caisse->closeSession($request->user(), $session, $esp, $uv, $request->input('note'));
-        return redirect()->route('sessions')->with('success', "Journée du {$s->journeeIso()} clôturée. Écart espèces : " . Caisse::formatF((int) $s->ecart_especes, true) . '.');
+        $s = $this->caisse->closeSession($request->user(), $session, $esp, $request->input('note'));
+        return redirect()->route('sessions')->with('success', "Espèces du {$s->journeeIso()} clôturées. Écart espèces : " . Caisse::formatF((int) $s->ecart_especes, true)
+            . '. Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu\'à l\'ouverture de la journée suivante.');
     }
 
     /**

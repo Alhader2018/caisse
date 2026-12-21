@@ -69,7 +69,8 @@
             <tbody>
             @forelse ($rows as $op)
                 @php
-                    $locked = !$op->session?->isOpen();
+                    // Session fermée, ou opération en espèces après la clôture des espèces
+                    $locked = !$op->session || $op->session->verrouillePour($op->type_op, $op->reglement);
                     $mine = (int) $op->created_by === $user->id;
                     // Mêmes règles que le serveur : un agent ne touche qu'à ses saisies en attente ; un transfert ne se modifie pas
                     $canModify = !$user->isConsulter() && !$locked && $op->statut !== 'annulee' && !$op->isTransfert()

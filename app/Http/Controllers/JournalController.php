@@ -38,6 +38,10 @@ class JournalController extends Controller
         $base = Operation::with(['session', 'pdv', 'createdBy', 'validatedBy', 'liee.teteDePont'])
             ->where('tete_de_pont_id', $tdp?->id ?? 0)
             ->whereDate('journee', '>=', $from)->whereDate('journee', '<=', $to);
+        // Un commercial ne voit que ses propres saisies
+        if ($user->isCommercial()) {
+            $base->where('created_by', $user->id);
+        }
         if ($hFrom !== '') {
             $base->where('heure', '>=', $hFrom);
         }

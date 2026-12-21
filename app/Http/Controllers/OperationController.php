@@ -104,6 +104,12 @@ class OperationController extends Controller
         }
         $op = $res['operation'];
 
+        // Opération saisie depuis un SMS (page SMS reçus, panneau « SMS du jour ») : le SMS passe en « traité »
+        $smsId = $request->input('sms_id');
+        if (is_numeric($smsId)) {
+            \App\Models\SmsRecu::query()->visiblesPour($user, $tdpId)->find((int) $smsId)?->marquerTraite(true, $user, $op->id);
+        }
+
         $msg = $user->isAgent()
             ? 'Opération enregistrée — en attente de validation par la tête de pont.'
             : 'Opération enregistrée : ' . Caisse::shortLabel($op->type_op) . ' · ' . $op->target() . ' · ' . Caisse::formatF($op->montant) . '.';
@@ -136,8 +142,10 @@ class OperationController extends Controller
         $this->caisse->validateOperation($request->user(), $operation);
         $msg = 'Opération validée : ' . $operation->target() . ' · ' . Caisse::formatF($operation->montant) . '.';
 
-        // Ticket POS 80 mm imprimé automatiquement si la tête de pont l'a activé dans les paramètres
-        $ticketUrl = $operation->teteDePont?->ticket_auto ? route('operations.ticket', [$operation, 'auto' => 1]) : null;
+        // Ticket POS 80 mm imprimé automatiquement si la tête de pont l'a activé dans les paramètres,
+        // ou toujours depuis le « Mode caisse » (bouton « Confirmer et imprimer »)
+        $imprimer = $operation->teteDePont?->ticket_auto || $request->boolean('imprimer');
+        $ticketUrl = $imprimer ? route('operations.ticket', [$operation, 'auto' => 1]) : null;
 
         if ($request->expectsJson()) {
             return response()->json(['ok' => true, 'message' => $msg, 'ticket_url' => $ticketUrl]);

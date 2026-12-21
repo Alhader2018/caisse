@@ -24,7 +24,7 @@ class AgentsSaisieController extends Controller
     {
         $tdp = $this->tdp($request);
         $agents = $tdp
-            ? User::where('role', 'agent_saisie')->where('tete_de_pont_id', $tdp->id)->orderByDesc('actif')->orderBy('nom')->get()
+            ? User::whereIn('role', ['agent_saisie', 'commercial'])->where('tete_de_pont_id', $tdp->id)->orderByDesc('actif')->orderBy('nom')->get()
             : collect();
 
         return view('admin.agents', ['tdp' => $tdp, 'agents' => $agents]);

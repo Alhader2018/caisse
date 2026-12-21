@@ -3,7 +3,9 @@
 @section('content')
 @php
     $canManage = auth()->user()->canManage();
-    $canOpen = $canManage && !$open && !$todaySession;
+    // Espèces de la veille clôturées : la session du jour peut être ouverte (celle de la veille est alors fermée)
+    $canOpen = $canManage && !$todaySession && (!$open || $open->especesCloturees());
+    $canCloseEsp = $canManage && $open && !$open->especesCloturees();
     $fmtEcart = function ($v) {
         if ($v === null) return '<span class="cell-sub">—</span>';
         return '<strong style="color:' . ($v === 0 ? 'var(--ok)' : 'var(--danger)') . '">' . e($v === 0 ? '0 F' : fcfa($v, true)) . '</strong>';
@@ -13,7 +15,7 @@
     <div class="section-header">
         <div>
             <h2>Sessions de caisse</h2>
-            <p class="hint" style="margin:2px 0 0">Une seule session par jour : ouvrez-la le matin avec les soldes d'ouverture (espèces et UV), clôturez-la le soir pour calculer les écarts et imprimer la fiche.</p>
+            <p class="hint" style="margin:2px 0 0">Une seule session par jour : ouvrez-la le matin avec les soldes d'ouverture (espèces et UV). Le soir, clôturez <strong>les espèces</strong> (comptage de la caisse) ; les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture du lendemain, qui ferme la session.</p>
         </div>
         <form class="no-print" method="get" action="{{ route('sessions') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <select name="scope" style="width:auto" onchange="this.form.submit()">
@@ -22,7 +24,7 @@
             </select>
             <button type="button" class="btn btn-sm" onclick="window.print()">Imprimer le tableau</button>
             @if ($canOpen)<button type="button" class="btn btn-sm btn-primary" data-open-dialog="openSessionModal">Ouvrir la session du jour</button>@endif
-            @if ($canManage && $open)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Clôturer la journée</button>@endif
+            @if ($canCloseEsp)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Clôturer les espèces</button>@endif
         </form>
     </div>
 
@@ -30,9 +32,20 @@
         <div class="session-action-card session-open-card no-print">
             <div class="session-open-head">
                 <div>
-                    <span class="badge badge-ok" style="margin-right:6px">Session ouverte</span>
+                    @if ($open->especesCloturees())
+                        <span class="badge badge-warn" style="margin-right:6px">Espèces clôturées</span>
+                    @else
+                        <span class="badge badge-ok" style="margin-right:6px">Session ouverte</span>
+                    @endif
                     <strong>Session du {{ $open->journeeIso() }}</strong>
                     <span class="hint" style="margin:0 0 0 8px">Ouverte à {{ $open->opened_at?->format('H:i') }}@if ($open->openedBy) par {{ $open->openedBy->nom }}@endif</span>
+                    @if ($open->especesCloturees())
+                        <div class="field-helper" style="margin-top:6px">
+                            Espèces comptées à {{ $open->closed_at?->format('H:i') }}@if ($open->closedBy) par {{ $open->closedBy->nom }}@endif :
+                            <strong>{{ fcfa($open->solde_ferm_especes) }}</strong> (écart {!! $fmtEcart($open->ecart_especes) !!}).
+                            Seules les opérations <strong>sans espèces</strong> restent possibles (crédit, retour en dette, annulation UV, banque).
+                        </div>
+                    @endif
                     <div class="session-live-kpis" style="margin-top:8px">
                         <span>Théorique espèces : <strong>{{ fcfa($openSummary['theorique_esp']) }}</strong></span>
                         <span>Théorique UV : <strong>{{ fcfa($openSummary['theorique_uv']) }}</strong></span>
@@ -40,12 +53,17 @@
                         @if ($pendingCount > 0)<span>En attente : <strong style="color:var(--warning)">{{ $pendingCount }}</strong></span>@endif
                     </div>
                     @if ($open->journeeIso() !== $today)
-                        <div class="field-helper error" style="margin-top:6px">Cette session date du {{ $open->journeeIso() }} et n'a pas été clôturée : clôturez-la pour ouvrir la journée du {{ $today }}.</div>
+                        @if ($open->especesCloturees())
+                            <div class="field-helper" style="margin-top:6px">Ouvrez la session du {{ $today }} : celle du {{ $open->journeeIso() }} sera fermée automatiquement (stock UV théorique{{ $pendingCount > 0 ? ' — validez d\'abord les opérations en attente' : '' }}).</div>
+                        @else
+                            <div class="field-helper error" style="margin-top:6px">Les espèces de la session du {{ $open->journeeIso() }} n'ont pas été clôturées : clôturez-les pour ouvrir la journée du {{ $today }}.</div>
+                        @endif
                     @endif
                 </div>
                 <div class="session-banner-actions">
                     <a class="btn btn-sm" href="{{ route('sessions.fiche', $open) }}" target="_blank" rel="noopener">Imprimer la fiche</a>
-                    @if ($canManage)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Fermer la session</button>@endif
+                    @if ($canCloseEsp)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Clôturer les espèces</button>@endif
+                    @if ($canOpen)<button type="button" class="btn btn-sm btn-primary" data-open-dialog="openSessionModal">Ouvrir la session du jour</button>@endif
                 </div>
             </div>
         </div>
@@ -84,8 +102,8 @@
                 <tr>
                     <td>
                         <strong>Session du {{ $s->journeeIso() }}</strong>
-                        <span class="badge {{ $isOpen ? 'badge-ok' : 'badge-muted' }}" style="margin-left:5px">{{ $isOpen ? 'Ouverte' : 'Fermée' }}</span>
-                        <span class="cell-sub">{{ $s->opened_at?->format('H:i') }} → {{ $isOpen ? 'en cours' : $s->closed_at?->format('H:i') }}@if ($s->openedBy) · {{ $s->openedBy->nom }}@endif</span>
+                        <span class="badge {{ !$isOpen ? 'badge-muted' : ($s->especesCloturees() ? 'badge-warn' : 'badge-ok') }}" style="margin-left:5px">{{ $s->libelleStatut() }}</span>
+                        <span class="cell-sub">{{ $s->opened_at?->format('H:i') }} → {{ $s->especesCloturees() ? 'espèces ' . $s->closed_at?->format('H:i') : 'en cours' }}@if ($s->openedBy) · {{ $s->openedBy->nom }}@endif</span>
                         @if ($s->note)<span class="cell-sub">« {{ $s->note }} »</span>@endif
                     </td>
                     <td class="num">{{ fcfa($s->solde_ouv_especes) }}
@@ -103,7 +121,7 @@
                     <td class="num">{!! $fmtEcart($s->ecart_especes) !!}</td>
                     <td class="num">{!! $fmtEcart($s->ecart_uv) !!}</td>
                     <td class="cell-actions no-print">
-                        @if ($isOpen && $canManage)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Fermer</button>@endif
+                        @if ($canCloseEsp && $s->id === $open->id)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Clôturer les espèces</button>@endif
                         <a class="btn-link" href="{{ route('sessions.fiche', $s) }}" target="_blank" rel="noopener">Imprimer</a>
                         @if ($s->id === $derniereId)
                             <details class="vider-session">
@@ -113,7 +131,7 @@
                                     <p>
                                         Supprime définitivement les <strong>{{ $nbOpsDerniere }} opération(s)</strong> de la session du {{ $s->journeeIso() }}
                                         (validées, en attente, annulées) pour reprendre la saisie. Les soldes d'ouverture sont gardés
-                                        @if (!$isOpen) et la session est <strong>rouverte</strong>@endif.
+                                        @if (!$isOpen || $s->especesCloturees()) et la session est <strong>rouverte</strong> (espèces comprises)@endif.
                                         Les <strong>SMS reçus ne sont pas touchés</strong>. Une sauvegarde complète est faite juste avant.
                                     </p>
                                     <label>Tapez <strong>SUPPRIMER</strong><input name="confirmation" type="text" autocomplete="off" required></label>
@@ -182,10 +200,10 @@
 </dialog>
 @endif
 
-@if ($canManage && $open)
+@if ($canCloseEsp)
 <dialog id="closeSessionModal" class="modal modal-sm">
     <div class="modal-header">
-        <h2>Clôturer la journée</h2>
+        <h2>Clôturer les espèces</h2>
         <button type="button" class="btn btn-sm" data-close>Fermer</button>
     </div>
     <div class="modal-body">
@@ -193,34 +211,27 @@
             <strong>Session du {{ $open->journeeIso() }}</strong>
             <div class="session-live-kpis" style="margin-top:6px">
                 <span>Théo. espèces : <strong>{{ fcfa($openSummary['theorique_esp']) }}</strong></span>
-                <span>Théo. UV : <strong>{{ fcfa($openSummary['theorique_uv']) }}</strong></span>
                 <span>Opérations : <strong>{{ $openSummary['ops_count'] }}</strong></span>
             </div>
+            <p class="hint" style="margin:8px 0 0">Seule la caisse est comptée et verrouillée. Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles, même depuis la maison, jusqu'à l'ouverture de la journée suivante.</p>
         </div>
-        @if ($pendingCount > 0)
-            <div class="settings-alert error" role="alert">Clôture impossible : {{ $pendingCount }} opération(s) en attente. <a href="{{ route('validation') }}">Validez-les ou annulez-les</a> d'abord.</div>
+        @if ($pendingEspeces > 0)
+            <div class="settings-alert error" role="alert">Clôture impossible : {{ $pendingEspeces }} opération(s) en espèces en attente. <a href="{{ route('validation') }}">Validez-les ou annulez-les</a> d'abord.</div>
         @else
             <form method="post" action="{{ route('sessions.close', $open) }}" id="closeSessionForm">
                 @csrf
                 <input type="hidden" name="confirm" value="" id="closeConfirm">
-                <div class="form-grid-2">
-                    <div class="field">
-                        <label for="closeSessionEsp">Solde fermeture espèces (F)</label>
-                        <input id="closeSessionEsp" name="solde_ferm_especes" type="text" inputmode="numeric" placeholder="Espèces comptées" required data-theo="{{ $openSummary['theorique_esp'] }}" value="{{ old('solde_ferm_especes') }}">
-                        <div class="field-helper muted" data-ecart-for="closeSessionEsp"></div>
-                    </div>
-                    <div class="field">
-                        <label for="closeSessionUv">Solde fermeture UV (F)</label>
-                        <input id="closeSessionUv" name="solde_ferm_uv" type="text" inputmode="numeric" placeholder="Solde UV opérateur" required data-theo="{{ $openSummary['theorique_uv'] }}" value="{{ old('solde_ferm_uv') }}">
-                        <div class="field-helper muted" data-ecart-for="closeSessionUv"></div>
-                    </div>
+                <div class="field">
+                    <label for="closeSessionEsp">Espèces comptées en caisse (F)</label>
+                    <input id="closeSessionEsp" name="solde_ferm_especes" type="text" inputmode="numeric" placeholder="Espèces comptées" required data-theo="{{ $openSummary['theorique_esp'] }}" value="{{ old('solde_ferm_especes') }}">
+                    <div class="field-helper muted" data-ecart-for="closeSessionEsp"></div>
                 </div>
                 <div class="field" style="margin-top:12px">
                     <label for="closeSessionNote">Observation de fermeture <span class="hint" style="margin:0">(obligatoire s'il y a un écart)</span></label>
                     <input id="closeSessionNote" name="note" type="text" maxlength="1000" placeholder="Ex. RAS, écart expliqué…" value="{{ old('note') }}">
                 </div>
                 <div class="form-actions" style="margin-top:16px">
-                    <button type="submit" class="btn btn-danger">Confirmer la fermeture</button>
+                    <button type="submit" class="btn btn-danger">Clôturer les espèces</button>
                     <button type="button" class="btn" data-close>Annuler</button>
                 </div>
             </form>
@@ -289,7 +300,7 @@
       upd();
     });
     closeForm.addEventListener('submit', function (e) {
-      var ok = window.confirm('Clôturer définitivement la journée ?\n\nUne seule session par jour : aucune saisie ni correction ne sera plus possible sur cette journée.');
+      var ok = window.confirm('Clôturer les espèces de la journée ?\n\nAucune opération en espèces ne sera plus possible sur cette journée. Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles.');
       if (!ok) { e.preventDefault(); return; }
       document.getElementById('closeConfirm').value = '1';
     });

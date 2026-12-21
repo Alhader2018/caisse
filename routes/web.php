@@ -54,18 +54,21 @@ Route::middleware(['auth', 'role'])->group(function () {
 
     Route::get('/pdvs.json', [PdvController::class, 'lookup'])->name('pdvs.lookup');
 
-    // Saisie (agent, tête de pont, admin)
-    Route::middleware('role:admin,tete_de_pont,agent_saisie')->group(function () {
+    // Saisie (agent, commercial, tête de pont, admin)
+    Route::middleware('role:admin,tete_de_pont,agent_saisie,commercial')->group(function () {
         Route::get('/saisie', [SaisieController::class, 'index'])->name('saisie');
         Route::post('/operations', [OperationController::class, 'store'])->name('operations.store');
         Route::put('/operations/{operation}', [OperationController::class, 'update'])->name('operations.update');
         Route::delete('/operations/{operation}', [OperationController::class, 'destroy'])->name('operations.destroy');
+    });
 
+    Route::middleware('role:admin,tete_de_pont,agent_saisie')->group(function () {
         // SMS de l'opérateur relayés depuis le téléphone de la tête de pont (lecture seule)
         Route::get('/sms-recus', [SmsRecuController::class, 'index'])->name('sms');
         Route::get('/sms-recus/nouveaux.json', [SmsRecuController::class, 'nouveaux'])->name('sms.nouveaux');
         Route::get('/sms-recus/jour.json', [SmsRecuController::class, 'jour'])->name('sms.jour');
         Route::get('/sms-recus/export', [SmsRecuController::class, 'export'])->middleware('throttle:20,1')->name('sms.export');
+        Route::post('/sms-recus/{sms}/traite', [SmsRecuController::class, 'traiter'])->whereNumber('sms')->name('sms.traiter');
     });
 
     Route::get('/journal', [JournalController::class, 'index'])->name('journal');

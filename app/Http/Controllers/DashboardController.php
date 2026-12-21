@@ -28,7 +28,8 @@ class DashboardController extends Controller
             $sum = $s ? $caisse->summary($s) : null;
             $pending = $s ? Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->count() : 0;
 
-            $hist = SessionCaisse::where('tete_de_pont_id', $t->id)->where('statut', 'fermee')
+            // Journées dont les espèces sont comptées (la session peut rester ouverte aux opérations sans espèces)
+            $hist = SessionCaisse::where('tete_de_pont_id', $t->id)->whereNotNull('closed_at')
                 ->whereDate('journee', '>=', $since)->whereDate('journee', '<=', $journee)->get();
 
             $rows[] = [

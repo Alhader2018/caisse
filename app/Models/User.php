@@ -11,7 +11,7 @@ class User extends Authenticatable
 {
     use HasFactory;
 
-    protected $fillable = ['username', 'nom', 'password', 'role', 'tete_de_pont_id', 'actif', 'onglets_masques', 'tuiles_masquees'];
+    protected $fillable = ['username', 'nom', 'password', 'role', 'tete_de_pont_id', 'commercial_id', 'actif', 'onglets_masques', 'tuiles_masquees'];
 
     protected $hidden = ['password', 'remember_token'];
 
@@ -73,9 +73,24 @@ class User extends Authenticatable
         return $this->role === 'tete_de_pont';
     }
 
+    /**
+     * Saisit sans valider : agent de saisie ou commercial. Ses opérations partent « en attente »
+     * et sont validées par la tête de pont.
+     */
     public function isAgent(): bool
     {
-        return $this->role === 'agent_saisie';
+        return in_array($this->role, ['agent_saisie', 'commercial'], true);
+    }
+
+    /** Commercial : saisit lui-même, depuis son téléphone, devant la tête de pont qui valide. */
+    public function isCommercial(): bool
+    {
+        return $this->role === 'commercial';
+    }
+
+    public function commercial(): BelongsTo
+    {
+        return $this->belongsTo(Commercial::class);
     }
 
     public function isConsulter(): bool
@@ -92,7 +107,7 @@ class User extends Authenticatable
     /** Rôles limités à une seule tête de pont. */
     public function isScoped(): bool
     {
-        return in_array($this->role, ['tete_de_pont', 'agent_saisie'], true);
+        return in_array($this->role, ['tete_de_pont', 'agent_saisie', 'commercial'], true);
     }
 
     public function canAccessTdp(int $tdpId): bool

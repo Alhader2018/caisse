@@ -19,6 +19,7 @@ final class Caisse
         'admin'        => 'Administrateur',
         'tete_de_pont' => 'Tête de pont',
         'agent_saisie' => 'Agent de saisie',
+        'commercial'   => 'Commercial',
         'consulter'    => 'Consultation',
     ];
 
@@ -240,6 +241,16 @@ final class Caisse
         return [$caisse, $uv, $credit];
     }
 
+    /**
+     * L'opération fait-elle entrer ou sortir des espèces de la caisse ? Après la clôture des espèces du soir,
+     * seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles :
+     * elles sont tracées par le relevé de l'opérateur, contrairement au cash remis ou reçu au guichet.
+     */
+    public static function mouvementEspeces(string $type, string $reglement): bool
+    {
+        return self::deltas($type, $reglement, 1)[0] !== 0;
+    }
+
     public static function formatF(int|float|null $value, bool $signed = false): string
     {
         $n = (int) round((float) ($value ?? 0));
@@ -290,6 +301,7 @@ final class Caisse
     {
         return match ($role) {
             'agent_saisie' => ['saisie', 'sms', 'journal'],
+            'commercial'   => ['saisie', 'journal'],
             'consulter'    => ['bilan', 'tableau', 'journal', 'pdv', 'sessions', 'reclamations'],
             'tete_de_pont' => ['validation', 'sessions', 'saisie', 'sms', 'journal', 'pdv', 'rapprochement', 'reclamations', 'bilan'],
             default        => ['saisie', 'sms', 'journal', 'validation', 'sessions', 'pdv', 'rapprochement', 'reclamations', 'bilan', 'tableau'],
@@ -299,7 +311,7 @@ final class Caisse
     public static function defaultRouteForRole(?string $role): string
     {
         return match ($role) {
-            'agent_saisie' => 'saisie',
+            'agent_saisie', 'commercial' => 'saisie',
             'consulter'    => 'bilan',
             'tete_de_pont' => 'validation',
             default        => 'saisie',

@@ -66,14 +66,14 @@
             <div class="dash-row"><span>Stock UV (matin)</span><strong class="num">{{ fcfa($day['uv_debut'] ?? 0) }}</strong></div>
             <div class="dash-row"><span>Entrées UV (retours / réceptions)</span><strong class="num" style="color:var(--ok)">+{{ fcfa($day['entrees_uv'] ?? 0) }}</strong></div>
             <div class="dash-row"><span>Sorties UV (achats PDV / envois)</span><strong class="num" style="color:var(--danger)">−{{ fcfa($day['sorties_uv'] ?? 0) }}</strong></div>
-            <div class="dash-row"><span>Solde opérateur (fermeture)</span><strong class="num">{{ $s?->solde_ferm_uv !== null && $s ? fcfa($s->solde_ferm_uv) : '—' }}</strong></div>
+            <div class="dash-row"><span>Stock UV (fermeture)</span><strong class="num">{{ $s?->solde_ferm_uv !== null && $s ? fcfa($s->solde_ferm_uv) : '—' }}</strong></div>
             <div class="ecart-row"><span>Écart UV</span>{!! $ecartHtml($s?->ecart_uv) !!}</div>
         </div>
     </div>
 
     <div class="dash-footer-meta">
         <span>{{ $day['ops_count'] ?? 0 }} validée{{ ($day['ops_count'] ?? 0) > 1 ? 's' : '' }}@if ($dayPending > 0) · {{ $dayPending }} en attente @endif sur la journée</span>
-        <span>Session : {{ !$s ? 'non ouverte' : ($s->isOpen() ? 'ouverte' : 'clôturée') }}</span>
+        <span>Session : {{ !$s ? 'non ouverte' : mb_strtolower($s->libelleStatut()) }}</span>
     </div>
 </section>
 
@@ -102,13 +102,13 @@
                     <td><strong>{{ $r['tdp']->nom }}</strong><span class="cell-sub">{{ $r['tdp']->code }}</span></td>
                     <td>
                         @if (!$r['session'])<span class="badge badge-danger">Non ouverte</span>
-                        @elseif ($r['session']->isOpen())<span class="badge badge-ok">Ouverte</span>
+                        @elseif ($r['session']->isOpen())<span class="badge {{ $r['session']->especesCloturees() ? 'badge-warn' : 'badge-ok' }}">{{ $r['session']->libelleStatut() }}</span>
                         @else<span class="badge badge-muted">Clôturée</span>@endif
                     </td>
                     <td class="num">{{ $r['summary'] ? fcfa($r['summary']['theorique_esp']) : '—' }}</td>
                     <td class="num">{{ $r['summary'] ? fcfa($r['summary']['theorique_uv']) : '—' }}</td>
                     <td class="num">{{ $r['pending'] ?: '—' }}</td>
-                    <td class="num">{!! $r['session'] && !$r['session']->isOpen() ? $ecartHtml($r['session']->ecart_especes) : '<span class="cell-sub">—</span>' !!}</td>
+                    <td class="num">{!! $r['session'] && $r['session']->especesCloturees() ? $ecartHtml($r['session']->ecart_especes) : '<span class="cell-sub">—</span>' !!}</td>
                     <td class="num">{!! $ecartHtml($r['ecart_cumul']) !!}<span class="cell-sub">{{ $r['jours_ecart'] }} jour(s) sur {{ $r['jours_clotures'] }}</span></td>
                     <td class="num">{!! $ecartHtml($r['report_cumul']) !!}<span class="cell-sub">{{ $r['jours_report'] }} fois</span></td>
                 </tr>
