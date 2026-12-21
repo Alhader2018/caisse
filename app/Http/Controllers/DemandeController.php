@@ -84,12 +84,44 @@ class DemandeController extends Controller
         ]);
     }
 
-    public function valider(Request $request, Demande $demande)
+    /**
+     * Validation : crée l'opération de caisse de la demande (voir Demande::TUILE_OPERATION), validée d'emblée,
+     * puis marque la demande validée. Si l'opération est refusée (session fermée, fonds insuffisants, type de PDV
+     * non reçu…), la demande reste en attente et le motif est affiché.
+     */
+    public function valider(Request $request, Demande $demande, CaisseService $caisse)
     {
         $this->verifier($request, $demande);
-        $demande->forceFill(['statut' => 'validee', 'traite_par' => $request->user()->id, 'traite_le' => now(), 'motif_rejet' => null])->save();
-        AuditLog::record($request->user(), 'demande.valider', 'demande', $demande->id, "Demande {$demande->reference} validée ({$demande->commercial?->nom}, " . Demande::TYPES[$demande->type] . ' ' . fcfa($demande->montant) . ($demande->pdv_numero !== '' ? ", PDV {$demande->pdv_numero}" : '') . ')', [], $demande->tete_de_pont_id);
-        return back()->with('success', "Demande {$demande->reference} validée.");
+        $user = $request->user();
+        $demande->loadMissing('commercial');
+        [$type, $reglement] = explode(':', Demande::TUILE_OPERATION[$demande->type] ?? 'achat_uv:especes');
+        $c = $demande->commercial;
+        $deQui = trim(($c?->nom ?? 'commercial') . ($c?->numero ? ' (CI ' . Caisse::formatPdv($c->numero) . ')' : ''));
+
+        $op = \Illuminate\Support\Facades\DB::transaction(function () use ($caisse, $user, $demande, $type, $reglement, $deQui) {
+            $res = $caisse->createOperation($user, (int) $demande->tete_de_pont_id, [
+                'type_op' => $type,
+                'reglement' => $reglement,
+                'montant' => (int) $demande->montant,
+                'pdv_numero' => $demande->pdv_numero,
+                'compte_libelle' => $demande->type === 'versement' ? 'Versement de ' . $deQui : null,
+                'heure' => $demande->heure,
+                'reference_op' => $demande->reference,
+                'commentaire' => 'Demande ' . $demande->reference . ' de ' . $deQui . ' (application)',
+            ]);
+            $demande->forceFill(['statut' => 'validee', 'traite_par' => $user->id, 'traite_le' => now(), 'motif_rejet' => null,
+                'operation_id' => $res['operation']->id])->save();
+            return $res['operation'];
+        });
+        AuditLog::record($user, 'demande.valider', 'demande', $demande->id, "Demande {$demande->reference} validée ({$c?->nom}, " . Demande::TYPES[$demande->type] . ' ' . fcfa($demande->montant) . ($demande->pdv_numero !== '' ? ", PDV {$demande->pdv_numero}" : '') . ") : opération n° {$op->id}", [], $demande->tete_de_pont_id);
+
+        $msg = 'Demande ' . $demande->reference . ' validée : ' . Caisse::shortLabel($op->type_op) . ' · ' . $op->target() . ' · ' . Caisse::formatF($op->montant) . '.';
+        // Ticket POS : comme pour une opération (impression auto de la tête de pont, ou toujours depuis le mode caisse)
+        $ticketUrl = ($op->teteDePont?->ticket_auto || $request->boolean('imprimer')) ? route('operations.ticket', [$op, 'auto' => 1]) : null;
+        if ($request->expectsJson()) {
+            return response()->json(['ok' => true, 'message' => $msg, 'ticket_url' => $ticketUrl]);
+        }
+        return back()->with('success', $msg)->with('ticket_url', $ticketUrl);
     }
 
     public function rejeter(Request $request, Demande $demande)
@@ -98,7 +130,8 @@ class DemandeController extends Controller
         $motif = trim((string) $request->validate(['motif' => ['nullable', 'string', 'max:200']])['motif'] ?? '');
         $demande->forceFill(['statut' => 'rejetee', 'traite_par' => $request->user()->id, 'traite_le' => now(), 'motif_rejet' => $motif !== '' ? $motif : null])->save();
         AuditLog::record($request->user(), 'demande.rejeter', 'demande', $demande->id, "Demande {$demande->reference} rejetée" . ($motif !== '' ? " : {$motif}" : ''), [], $demande->tete_de_pont_id);
-        return back()->with('success', "Demande {$demande->reference} rejetée.");
+        $msg = "Demande {$demande->reference} rejetée.";
+        return $request->expectsJson() ? response()->json(['ok' => true, 'message' => $msg]) : back()->with('success', $msg);
     }
 
     /** Export Excel des demandes du jour affichées (mêmes filtres que la page). */
@@ -167,7 +200,7 @@ class DemandeController extends Controller
         $tdp = Context::tdp($user);
         abort_unless($tdp && $tdp->id === $demande->tete_de_pont_id, 404);
         if ($demande->statut !== 'en_attente') {
-            abort(back()->with('error', "La demande {$demande->reference} a déjà été traitée."));
+            throw new \App\Exceptions\CaisseException("La demande {$demande->reference} a déjà été traitée.");
         }
     }
 }

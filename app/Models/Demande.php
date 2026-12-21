@@ -68,6 +68,25 @@ class Demande extends Model
         return $this->belongsTo(Reclamation::class);
     }
 
+    /** Opération de caisse créée à la validation. */
+    public function operation(): BelongsTo
+    {
+        return $this->belongsTo(Operation::class);
+    }
+
+    /**
+     * Opération de caisse correspondant à la demande (règle fixe, sans choix à la validation) :
+     * Envoi UV → achat payé en espèces ; Retour → retour remboursé en espèces ; Versement → entrée de caisse.
+     */
+    public const TUILE_OPERATION = [
+        'achat' => 'achat_uv:especes',
+        'retrait' => 'retour_uv:especes',
+        'versement' => 'apport_caisse:especes',
+    ];
+
+    /** Libellé court pour la tête de pont (le type « achat » est un envoi d'UV au PDV). */
+    public const LIBELLES_CAISSE = ['achat' => 'Envoi UV', 'retrait' => 'Retour', 'versement' => 'Versement'];
+
     public function traitePar(): BelongsTo
     {
         return $this->belongsTo(User::class, 'traite_par');

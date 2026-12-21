@@ -4,7 +4,8 @@
     Paramètres : $actif ('saisie' | 'operations' | 'banque'), $session (session ouverte ou null).
 --}}
 @if (auth()->user()->canManage())
-    @php($nbAttente = $session ? $session->operations()->where('statut', 'en_attente')->count() : 0)
+    @php($nbAttente = ($session ? $session->operations()->where('statut', 'en_attente')->count() : 0)
+        + \App\Models\Demande::where('tete_de_pont_id', (int) \App\Support\Context::tdpId(auth()->user()))->where('statut', 'en_attente')->count())
     <script>try { if (localStorage.getItem('modeCaisse') === '1') document.documentElement.classList.add('mode-caisse'); } catch (e) {}</script>
     <div class="mc-barre no-print" data-compte-url="{{ route('validation.compte') }}">
         <button type="button" class="btn btn-sm btn-primary mc-entrer" data-mode-caisse

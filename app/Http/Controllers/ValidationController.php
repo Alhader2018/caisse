@@ -55,7 +55,13 @@ class ValidationController extends Controller
             }
         }
 
+        // Demandes des commerciaux (application mobile) en attente : validées ici comme les opérations
+        $demandes = $tdp && $filter === 'en_attente'
+            ? \App\Models\Demande::with('commercial')->where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->orderBy('id')->get()
+            : collect();
+
         return view('validation.index', [
+            'demandes' => $demandes,
             'petits' => $petits,
             'tdp' => $tdp, 'session' => $session, 'list' => $list, 'counts' => $counts, 'filter' => $filter,
             'pendingTotal' => $pendingTotal, 'available' => $available, 'todaySession' => $todaySession,
@@ -69,7 +75,8 @@ class ValidationController extends Controller
     {
         $tdp = Context::tdp($request->user());
         $session = $tdp ? $caisse->openSession($tdp->id) : null;
-        return response()->json(['en_attente' => $session ? $session->operations()->where('statut', 'en_attente')->count() : 0])
+        $demandes = $tdp ? \App\Models\Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count() : 0;
+        return response()->json(['en_attente' => ($session ? $session->operations()->where('statut', 'en_attente')->count() : 0) + $demandes])
             ->header('Cache-Control', 'no-store');
     }
 }
