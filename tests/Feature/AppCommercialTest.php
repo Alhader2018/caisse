@@ -118,6 +118,12 @@ class AppCommercialTest extends TestCase
         return $this->connexion($jeton, $pin)->assertOk()->json('session');
     }
 
+    /** Session de caisse du jour de la tête de pont T1 (la validation d'une demande crée une opération de caisse). */
+    private function ouvrirCaisse(): void
+    {
+        $this->actingAs($this->tdp)->post(route('sessions.open'), ['solde_ouv_especes' => '10000000', 'solde_ouv_uv' => '50000000']);
+    }
+
     private function demande(string $session, array $extra = [])
     {
         return $this->postJson('/api/commercial/demandes', array_merge([
@@ -362,7 +368,9 @@ class AppCommercialTest extends TestCase
             ->assertSee('Versements')->assertSee('espèces remises à la tête de pont')->assertSee(fcfa(2000000), false);
         $this->actingAs($this->tdp)->get(route('demandes', ['date' => '2026-12-09', 'type' => 'versement']))->assertOk()->assertSee('V0912-0001');
         $d = Demande::firstOrFail();
+        $this->ouvrirCaisse(); // valider crée l'opération de caisse : il faut la session du jour
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d))->assertSessionHas('success');
+        $this->assertSame('apport_caisse', $d->fresh()->operation?->type_op);
         $this->assertSame('validee', $d->fresh()->statut);
         $this->actingAs($this->tdp)->get(route('demandes.export', ['date' => '2026-12-09']))->assertOk();
         $this->relacherSms();
@@ -407,6 +415,9 @@ class AppCommercialTest extends TestCase
 
         $this->actingAs($this->agent)->post(route('demandes.valider', $d1))->assertForbidden();
         $this->actingAs($this->tdp2)->post(route('demandes.valider', $d1))->assertNotFound();
+        $this->actingAs($this->tdp)->post(route('demandes.valider', $d1))->assertSessionHas('error'); // pas de session de caisse ouverte
+        $this->assertSame('en_attente', $d1->fresh()->statut);
+        $this->ouvrirCaisse();
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d1))->assertSessionHas('success');
         $this->actingAs($this->tdp)->post(route('demandes.rejeter', $d2), ['motif' => 'Doublon'])->assertSessionHas('success');
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d2))->assertSessionHas('error'); // déjà traitée

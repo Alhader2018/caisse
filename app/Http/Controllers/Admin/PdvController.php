@@ -76,11 +76,13 @@ class PdvController extends Controller
                 }
                 $resp = mb_substr(trim((string) ($it['responsable'] ?? '')), 0, 160);
                 $tel = mb_substr(trim((string) ($it['telephone'] ?? '')), 0, 40);
+                // Type du fichier de rattachement (RNS, RS, kiosque) : gardé s'il est absent du fichier
+                $type = Caisse::typePdv($it['type'] ?? null);
                 $pdv = Pdv::find($num);
                 if ($pdv) {
-                    $pdv->update(array_filter(['responsable' => $resp, 'telephone' => $tel], fn ($v) => $v !== '') + ['actif' => true]);
+                    $pdv->update(array_filter(['responsable' => $resp, 'telephone' => $tel, 'type' => $type ?? ''], fn ($v) => $v !== '') + ['actif' => true]);
                 } else {
-                    Pdv::create(['numero' => $num, 'responsable' => $resp, 'telephone' => $tel, 'actif' => true]);
+                    Pdv::create(['numero' => $num, 'responsable' => $resp, 'telephone' => $tel, 'type' => $type, 'actif' => true]);
                 }
                 $count++;
             }

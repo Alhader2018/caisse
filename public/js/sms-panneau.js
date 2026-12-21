@@ -50,7 +50,12 @@
     });
   }
   var effacer = document.getElementById('opClearBtn');
-  if (effacer) effacer.addEventListener('click', function () { enCours = null; dessiner(); });
+  if (effacer) effacer.addEventListener('click', function () {
+    enCours = null;
+    var champSms = document.getElementById('smsIdInput');
+    if (champSms) champSms.value = '';
+    dessiner();
+  });
 
   function el(tag, classe, texte) {
     var n = document.createElement(tag);
@@ -72,7 +77,8 @@
         props = [{ tile: null, pdv: exp.slice(-8), montant: null, heure: sms.heure, ref: '', libelle: 'Numéro de l\'expéditeur : ' + exp.slice(-8).replace(/(\d{2})(?=\d)/g, '$1 '), seul: true }];
       }
       var cles = props.map(function (p, i) { return sms.id + ':' + i; });
-      var fait = saisis.indexOf(String(sms.id)) >= 0 || (cles.length > 0 && cles.every(function (c) { return saisis.indexOf(c) >= 0; }));
+      // Traité côté serveur (opération saisie depuis ce SMS, ou marqué à la main), ou repère local de ce poste
+      var fait = sms.traite === true || saisis.indexOf(String(sms.id)) >= 0 || (cles.length > 0 && cles.every(function (c) { return saisis.indexOf(c) >= 0; }));
       if (!fait && props.length && !props[0].seul) restants++;
       if (fait && cacher) return;
 
@@ -80,7 +86,7 @@
       var tete = el('div', 'smsp-tete');
       tete.appendChild(el('strong', '', sms.heure));
       tete.appendChild(document.createTextNode(' · ' + sms.expediteur));
-      if (fait) tete.appendChild(el('span', 'smsp-ok', '✓ Saisi'));
+      if (fait) tete.appendChild(el('span', 'smsp-ok', '✓ Traité'));
       item.appendChild(tete);
       item.appendChild(el('div', 'smsp-texte', sms.message));
 
@@ -96,6 +102,8 @@
             if (typeof window.saisieRemplir !== 'function') return;
             enCours = cle;
             window.saisieRemplir(p);
+            var champSms = document.getElementById('smsIdInput');
+            if (champSms) champSms.value = String(sms.id); // SMS marqué traité une fois l'opération enregistrée
             dessiner();
             if (window.showToast) window.showToast('Formulaire rempli depuis le SMS de ' + sms.heure + ' : vérifiez puis enregistrez.');
           });

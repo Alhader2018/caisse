@@ -15,7 +15,7 @@ class Pdv extends Model
 
     protected $keyType = 'string';
 
-    protected $fillable = ['numero', 'responsable', 'telephone', 'commercial_id', 'notes', 'actif'];
+    protected $fillable = ['numero', 'responsable', 'telephone', 'type', 'commercial_id', 'notes', 'actif'];
 
     protected function casts(): array
     {

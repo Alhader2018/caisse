@@ -13,11 +13,11 @@
         <div class="sps-meta">
             Tête de pont : <strong>{{ $session->teteDePont->label() }}</strong>
             · Journée : <strong>{{ $session->journeeIso() }}</strong>
-            · Statut : <strong>{{ $open ? 'OUVERTE (état provisoire)' : 'FERMÉE' }}</strong>
+            · Statut : <strong>{{ !$open ? 'FERMÉE' : ($session->especesCloturees() ? 'ESPÈCES CLÔTURÉES (UV provisoire)' : 'OUVERTE (état provisoire)') }}</strong>
         </div>
         <div class="sps-meta">
             Ouverture : {{ $session->opened_at?->format('H:i') }}@if ($session->openedBy) ({{ $session->openedBy->nom }})@endif
-            · Fermeture : {{ $open ? 'En cours' : $session->closed_at?->format('H:i') }}@if (!$open && $session->closedBy) ({{ $session->closedBy->nom }})@endif
+            · Clôture espèces : {{ $session->especesCloturees() ? $session->closed_at?->format('H:i') : 'En cours' }}@if ($session->especesCloturees() && $session->closedBy) ({{ $session->closedBy->nom }})@endif
         </div>
     </div>
     <div class="sps-meta" style="text-align:right">Imprimé le<br>{{ now()->format('d/m/Y H:i') }}</div>

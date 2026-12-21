@@ -19,6 +19,7 @@ final class Caisse
         'admin'        => 'Administrateur',
         'tete_de_pont' => 'Tête de pont',
         'agent_saisie' => 'Agent de saisie',
+        'commercial'   => 'Commercial',
         'consulter'    => 'Consultation',
     ];
 
@@ -127,6 +128,37 @@ final class Caisse
             'compte_label' => 'Origine / compte', 'compte_placeholder' => 'Ex. Retrait banque, caisse centrale…', 'default_compte' => 'Banque / Apport',
             'description' => 'Espèces ajoutées dans la caisse en cours de journée (retrait banque, apport).',
             'impacts' => [['Caisse +', 'up'], ['Stock UV : inchangé', 'neutral']]],
+    ];
+
+    /**
+     * Boutons de type d'opération (écran de saisie simplifié) : icône et sens du mouvement,
+     * pour reconnaître le bouton d'un coup d'œil (achat : l'UV part chez le PDV ; retour : l'UV revient).
+     * 'sens' : [d'où, vers où, précision] ; 'fleche' : 'sort' (part de la caisse) ou 'entre' (revient à la caisse).
+     */
+    /** Types de PDV du fichier de rattachement de l'opérateur (colonne TYPE). */
+    public const TYPES_PDV = ['rns' => 'RNS', 'rs' => 'RS', 'kiosque' => 'Kiosque'];
+
+    /** « RNS », « rs », « Kiosque »… → clé de TYPES_PDV, ou null si le type n'est pas reconnu. */
+    public static function typePdv(?string $brut): ?string
+    {
+        $cle = strtolower(trim((string) $brut));
+        return isset(self::TYPES_PDV[$cle]) ? $cle : null;
+    }
+
+    /** Opérations rares de la tête de pont (banque, autre TDP, entrées / sorties de caisse) : onglet « Banques ». */
+    public const TUILES_BANQUE = ['appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
+
+    public const TILE_ICONES = [
+        'achat_uv:especes'          => ['icone' => '🛒', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', '💵 payé']],
+        'achat_uv:credit'           => ['icone' => '🧾', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', 'dette +']],
+        'retour_uv:especes'         => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', '💵 rendu']],
+        'retour_uv:reglement_dette' => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'dette −']],
+        'annulation_uv:aucun'       => ['icone' => '♻️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'doublon']],
+        'reglement_especes:especes' => ['icone' => '💰', 'fleche' => 'entre', 'sens' => ['PDV', '💵', 'dette −']],
+        'appro_uv:banque'           => ['icone' => '📥', 'fleche' => 'entre', 'sens' => ['Opérateur', 'UV', '']],
+        'envoi_uv:banque'           => ['icone' => '📤', 'fleche' => 'sort',  'sens' => ['UV', 'Autre TDP', '']],
+        'depot_caisse:especes'      => ['icone' => '🏦', 'fleche' => 'sort',  'sens' => ['💵', 'Banque', '']],
+        'apport_caisse:especes'     => ['icone' => '💵', 'fleche' => 'entre', 'sens' => ['Banque', '💵', '']],
     ];
 
     public const SHORT_LABELS = [
@@ -240,6 +272,16 @@ final class Caisse
         return [$caisse, $uv, $credit];
     }
 
+    /**
+     * L'opération fait-elle entrer ou sortir des espèces de la caisse ? Après la clôture des espèces du soir,
+     * seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles :
+     * elles sont tracées par le relevé de l'opérateur, contrairement au cash remis ou reçu au guichet.
+     */
+    public static function mouvementEspeces(string $type, string $reglement): bool
+    {
+        return self::deltas($type, $reglement, 1)[0] !== 0;
+    }
+
     public static function formatF(int|float|null $value, bool $signed = false): string
     {
         $n = (int) round((float) ($value ?? 0));
@@ -294,6 +336,8 @@ final class Caisse
     {
         return match ($role) {
             'agent_saisie' => ['saisie', 'demandes'],
+            // Commercial (compte web, dépannage sans l'application) : sa saisie et ses opérations du jour
+            'commercial'   => ['saisie', 'journal'],
             'consulter'    => ['bilan', 'tableau', 'demandes', 'pdv', 'sessions'],
             'tete_de_pont' => ['validation', 'demandes', 'sessions', 'saisie', 'pdv', 'bilan'],
             default        => ['saisie', 'demandes', 'validation', 'sessions', 'pdv', 'bilan', 'tableau'],
@@ -327,7 +371,7 @@ final class Caisse
     public static function defaultRouteForRole(?string $role): string
     {
         return match ($role) {
-            'agent_saisie' => 'saisie',
+            'agent_saisie', 'commercial' => 'saisie',
             'consulter'    => 'bilan',
             'tete_de_pont' => 'validation',
             default        => 'saisie',

@@ -49,7 +49,9 @@
                         </select>
                     @endif
                     @if ($ctxOpen && $ctxStale)
-                        <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent non clôturée">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · À clôturer</a>
+                        <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · {{ $ctxOpen->especesCloturees() ? 'Ouvrir la journée' : 'À clôturer' }}</a>
+                    @elseif ($ctxOpen && $ctxOpen->especesCloturees())
+                        <a class="slim-session-pill closed" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Caisse comptée : opérations sans espèces seulement">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Espèces clôturées</a>
                     @elseif ($ctxOpen)
                         <a class="slim-session-pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Gérer les sessions">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Ouverte</a>
                     @elseif ($ctxTodaySession)
@@ -94,16 +96,27 @@
         @if ($ctxOpen && $ctxStale)
             <div class="stale-session-bar no-print" role="alert">
                 <div>
+                @if ($ctxOpen->especesCloturees())
+                    <strong>Journée du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m/Y') }} terminée — saisie bloquée</strong>
+                    <span>
+                        @if ($authUser->canManage())
+                            Ouvrez la session du jour : celle du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} (espèces déjà clôturées) sera fermée automatiquement.
+                        @else
+                            La tête de pont doit ouvrir la session du jour avant toute nouvelle saisie.
+                        @endif
+                    </span>
+                @else
                     <strong>Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m/Y') }} non clôturée — saisie bloquée</strong>
                     <span>
                         @if ($authUser->canManage())
-                            Validez ou annulez les opérations en attente, clôturez cette session, puis ouvrez celle du jour.
+                            Validez ou annulez les opérations en attente, clôturez les espèces de cette session, puis ouvrez celle du jour.
                         @else
                             La tête de pont doit clôturer cette session et ouvrir celle du jour avant toute nouvelle saisie.
                         @endif
                     </span>
+                @endif
                 </div>
-                @if ($authUser->canManage())<a class="btn btn-sm" href="{{ route('sessions') }}">Clôturer la session →</a>@endif
+                @if ($authUser->canManage())<a class="btn btn-sm" href="{{ route('sessions') }}">{{ $ctxOpen->especesCloturees() ? 'Ouvrir la session du jour →' : 'Clôturer les espèces →' }}</a>@endif
             </div>
         @endif
         @include('partials.flash')

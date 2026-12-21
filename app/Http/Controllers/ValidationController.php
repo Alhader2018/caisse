@@ -16,7 +16,7 @@ class ValidationController extends Controller
         $session = $tdp ? $caisse->openSession($tdp->id) : null;
         $filter = (string) $request->query('filtre', 'en_attente');
 
-        $ops = $session ? $session->operations()->with(['pdv', 'createdBy', 'validatedBy', 'liee.teteDePont'])->orderBy('id')->get() : collect();
+        $ops = $session ? $session->operations()->with(['pdv', 'createdBy.commercial', 'validatedBy', 'liee.teteDePont'])->orderBy('id')->get() : collect();
         $counts = [
             'en_attente' => $ops->where('statut', 'en_attente')->count(),
             'validee' => $ops->where('statut', 'validee')->count(),
@@ -55,12 +55,28 @@ class ValidationController extends Controller
             }
         }
 
+        // Demandes des commerciaux (application mobile) en attente : validées ici comme les opérations
+        $demandes = $tdp && $filter === 'en_attente'
+            ? \App\Models\Demande::with('commercial')->where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->orderBy('id')->get()
+            : collect();
+
         return view('validation.index', [
+            'demandes' => $demandes,
             'petits' => $petits,
             'tdp' => $tdp, 'session' => $session, 'list' => $list, 'counts' => $counts, 'filter' => $filter,
             'pendingTotal' => $pendingTotal, 'available' => $available, 'todaySession' => $todaySession,
             'motifs' => Caisse::MOTIFS_ANNULATION, 'warnings' => $warnings,
             'ticketAuto' => (bool) $tdp?->ticket_auto,
         ]);
+    }
+
+    /** Nombre d'opérations à valider (onglet « Opérations » du mode caisse, page Saisie). */
+    public function compte(Request $request, CaisseService $caisse)
+    {
+        $tdp = Context::tdp($request->user());
+        $session = $tdp ? $caisse->openSession($tdp->id) : null;
+        $demandes = $tdp ? \App\Models\Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count() : 0;
+        return response()->json(['en_attente' => ($session ? $session->operations()->where('statut', 'en_attente')->count() : 0) + $demandes])
+            ->header('Cache-Control', 'no-store');
     }
 }

@@ -9,7 +9,7 @@
     $sel = $prefill['tile'];
     $selTile = $tiles[$sel] ?? $tiles['achat_uv:especes'];
     // Session de la veille non clôturée : nouvelle saisie impossible (la modification d'une opération reste permise)
-    $locked = !$session || ($stale && !$editing);
+    $locked = !$session || ($stale && !$editing) || !$tuilesAffichees;
     $quickLabels = [100000 => '100 000', 200000 => '200 000', 250000 => '250 000', 300000 => '300 000', 500000 => '500 000', 700000 => '700 000',
         1000000 => '1 M', 1500000 => '1,5 M', 2000000 => '2 M', 3000000 => '3 M', 5000000 => '5 M', 10000000 => '10 M'];
 @endphp
@@ -18,6 +18,9 @@
     // Panneau « SMS du jour » à côté du formulaire (pas en modification, ni dans la fenêtre de la page SMS)
     $panneauSms = !$editing && !request()->boolean('embed') && Caisse::accesSms($user->role);
 @endphp
+@unless ($editing || request()->boolean('embed'))
+    @include('partials.onglets-caisse', ['actif' => ($ongletBanque ?? false) ? 'banque' : 'saisie'])
+@endunless
 @if ($interfaceSimple)
     @include('saisie.simple')
 @else
@@ -47,6 +50,21 @@
             </div>
         @endif
 
+        @if ($session && ($especesCloturees ?? false))
+            <div class="funds-alert-banner">
+                <div>
+                    <strong>Espèces clôturées à {{ $session->closed_at?->format('H:i') }}</strong>
+                    <span class="funds-alert-sub">
+                        @if ($tuilesAffichees)
+                            La caisse est comptée : seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture de la journée suivante.
+                        @else
+                            La caisse est comptée : aucune opération sans espèces ne vous est autorisée. Saisie possible à l'ouverture de la journée suivante.
+                        @endif
+                    </span>
+                </div>
+            </div>
+        @endif
+
         @if ($editing)
             <div class="editing-banner">
                 <span>Modification d'une opération existante ({{ $editing->shortLabel() }} · {{ fcfa($editing->montant) }})</span>
@@ -61,6 +79,8 @@
             @unless ($editing)<input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">@endunless
             {{-- Saisie ouverte dans la fenêtre « Saisir » de la page SMS reçus : on y revient après l'enregistrement --}}
             @if (request()->boolean('embed'))<input type="hidden" name="embed" value="1">@endif
+            {{-- SMS d'origine (fenêtre de la page SMS reçus ou panneau « SMS du jour ») : marqué traité après l'enregistrement --}}
+            @unless ($editing)<input type="hidden" name="sms_id" id="smsIdInput" value="{{ ctype_digit((string) request('sms')) ? request('sms') : '' }}">@endunless
             {{-- Montant entre 100 et 25 000 F confirmé explicitement (garde-fou « montant en milliers ») --}}
             <input type="hidden" name="montant_confirme" id="montantConfirme" value="">
             {{-- Numéro de PDV absent de l'annuaire confirmé explicitement (évite les faux PDV) --}}
@@ -217,7 +237,7 @@
 <script src="{{ asset('js/saisie.js') }}?v=36" defer></script>
 @if ($panneauSms)
     <script src="{{ asset('js/sms-analyse.js') }}?v=1" defer></script>
-    <script src="{{ asset('js/sms-panneau.js') }}?v=1" defer data-url="{{ route('sms.jour') }}" data-user="{{ $user->id }}"></script>
+    <script src="{{ asset('js/sms-panneau.js') }}?v=2" defer data-url="{{ route('sms.jour') }}" data-user="{{ $user->id }}"></script>
 @endif
 @endpush
 @endunless

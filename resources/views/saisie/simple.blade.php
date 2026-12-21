@@ -6,6 +6,9 @@
 --}}
 @php
     $typesPdv = collect($tiles)->filter(fn ($t) => $t['needs_pdv'])->keys()->all();
+    // Commercial : écran téléphone (ses PDV et des montants en un appui, ses saisies du jour, sans les soldes de la caisse)
+    $commercial = $user->isCommercial();
+    $portefeuille = $portefeuille ?? collect();
 @endphp
 <section class="tab-panel" data-tab-panel="saisie">
     <div class="saisie-simple no-print">
@@ -30,6 +33,14 @@
                 @endif
             </div>
         @endif
+        @if ($session && ($especesCloturees ?? false))
+            <div class="funds-alert-banner">
+                <div>
+                    <strong>Espèces clôturées à {{ $session->closed_at?->format('H:i') }}</strong>
+                    <span class="funds-alert-sub">{{ $tuiles ? 'Seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles.' : 'Aucune opération sans espèces ne vous est autorisée : saisie possible à l\'ouverture de la journée suivante.' }}</span>
+                </div>
+            </div>
+        @endif
 
         <form id="simpleForm" method="post" action="{{ route('operations.store') }}" autocomplete="off"
               data-lookup="{{ route('pdvs.lookup') }}" data-types-pdv='@json($typesPdv)'
@@ -37,7 +48,9 @@
               data-eleve="{{ \App\Support\Caisse::montantEleve() }}">
             @csrf
             <input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">
+            @if ($ongletBanque ?? false)<input type="hidden" name="onglet" value="banque">@endif
             @if (request()->boolean('embed'))<input type="hidden" name="embed" value="1">@endif
+            <input type="hidden" name="sms_id" id="smsIdInput" value="{{ ctype_digit((string) request('sms')) ? request('sms') : '' }}">
             <input type="hidden" name="montant_confirme" id="smMontantConfirme" value="">
             <input type="hidden" name="pdv_nouveau_confirme" id="smPdvConfirme" value="">
             {{-- Informations venues d'un préremplissage (SMS, rapprochement) : conservées sans être affichées --}}
@@ -45,7 +58,7 @@
                 @if (old($champ, $prefill[$champ] ?? ''))<input type="hidden" name="{{ $champ }}" value="{{ old($champ, $prefill[$champ]) }}">@endif
             @endforeach
 
-            @if ($available)
+            @if ($available && !$commercial)
                 {{-- Soldes de la session ouverte (pour un agent : en comptant les saisies en attente de validation) --}}
                 <div class="sm-soldes" aria-label="Soldes de la caisse">
                     <div class="sm-solde"><span>Solde espèces</span><strong class="{{ $available['especes'] < 0 ? 'negatif' : '' }}">{{ fcfa($available['especes']) }}</strong></div>
@@ -55,34 +68,74 @@
             @endif
 
             <fieldset @disabled($locked)>
+                {{-- Type d'opération : un gros bouton par type autorisé, au-dessus du téléphone --}}
+                <div class="sm-champ">
+                    <div class="sm-label-ligne">
+                        <span class="sm-label">{{ ($ongletBanque ?? false) ? 'Banques, autre tête de pont, entrées et sorties de caisse' : "Type d'opération" }}</span>
+                        {{-- Hors mode caisse (pas d'onglets en haut) : lien entre opérations courantes et opérations rares --}}
+                        @if ($user->canManage())
+                            @if ($ongletBanque ?? false)
+                                <a class="sm-lien-onglet" href="{{ route('saisie') }}">← Opérations PDV</a>
+                            @else
+                                <a class="sm-lien-onglet" href="{{ route('saisie', ['onglet' => 'banque']) }}">🏦 Banques, entrées / sorties →</a>
+                            @endif
+                        @endif
+                    </div>
+                    <input type="hidden" id="smType" name="tile" value="{{ $sel }}">
+                    <div class="sm-types" role="radiogroup" aria-label="Type d'opération" style="--sm-cols:{{ max(2, min(5, (int) ceil(count($tuiles) / 2))) }}">
+                        @foreach ($tuiles as $cle)
+                            @php
+                                $t = $tiles[$cle];
+                                $ic = \App\Support\Caisse::TILE_ICONES[$cle] ?? null;
+                            @endphp
+                            <button type="button" role="radio" class="sm-type sm-type-{{ $t['accent'] }} {{ $cle === $sel ? 'active' : '' }}"
+                                    aria-checked="{{ $cle === $sel ? 'true' : 'false' }}" data-tile="{{ $cle }}">
+                                @if ($ic)<span class="sm-type-icone" aria-hidden="true">{{ $ic['icone'] }}</span>@endif
+                                <span class="sm-type-titre">{{ $t['title'] }}</span>
+                                @if ($t['subtitle'] !== '')<small>{{ $t['subtitle'] }}</small>@endif
+                                @if ($ic)
+                                    <span class="sm-sens sm-sens-{{ $ic['fleche'] }}">
+                                        {{ $ic['sens'][0] }} <b aria-label="vers">➜</b> {{ $ic['sens'][1] }}@if ($ic['sens'][2] !== '')<i>· {{ $ic['sens'][2] }}</i>@endif
+                                    </span>
+                                @endif
+                            </button>
+                        @endforeach
+                    </div>
+                </div>
+
                 <div class="sm-grille">
                 <div class="sm-champ" id="smTelWrap">
                     <label for="smTel">Téléphone</label>
                     <input id="smTel" name="pdv_numero" type="text" inputmode="numeric" maxlength="11" placeholder="7x xx xx xx"
                            value="{{ old('pdv_numero', $prefill['pdv_numero'] ? fpdv($prefill['pdv_numero']) : '') }}">
                     <div id="smTelInfo" class="sm-info"></div>
+                    @if ($portefeuille->isNotEmpty())
+                        <div class="sm-puces" aria-label="Mes PDV">
+                            @foreach ($portefeuille as $p)
+                                <button type="button" class="sm-puce" data-pdv="{{ $p->numero }}">{{ $p->responsable ?: fpdv($p->numero) }}@if ($p->responsable)<small>{{ fpdv($p->numero) }}</small>@endif</button>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
 
-                <div class="sm-champ">
-                    <label for="smType">Type d'opération</label>
-                    <select id="smType" name="tile" required>
-                        @foreach ($tuiles as $cle)
-                            @php $t = $tiles[$cle]; @endphp
-                            <option value="{{ $cle }}" @selected($cle === $sel)>{{ $t['title'] }}@if ($t['subtitle'] !== '') — {{ $t['subtitle'] }}@endif</option>
-                        @endforeach
-                    </select>
-                </div>
 
                 <div class="sm-champ">
                     <label for="smMontant">Montant (F)</label>
                     <input id="smMontant" name="montant" type="text" inputmode="numeric" placeholder="0" required
                            value="{{ old('montant', $prefill['montant'] ? number_format($prefill['montant'], 0, ',', ' ') : '') }}">
+                    @if ($commercial)
+                        <div class="sm-puces" aria-label="Montants rapides">
+                            @foreach ([100000 => '100 000', 250000 => '250 000', 500000 => '500 000', 1000000 => '1 M', 2000000 => '2 M', 5000000 => '5 M'] as $v => $l)
+                                <button type="button" class="sm-puce" data-montant="{{ $v }}">{{ $l }}</button>
+                            @endforeach
+                        </div>
+                    @endif
                 </div>
                 </div>
 
                 <button id="smValider" type="submit" class="sm-valider">Valider</button>
                 @if ($user->isAgent())
-                    <p class="hint" style="margin:8px 0 0;text-align:center">L'opération est envoyée à la tête de pont pour validation.</p>
+                    <p class="hint" style="margin:8px 0 0;text-align:center">L'opération est envoyée à la tête de pont{{ $user->teteDePont ? ' (' . $user->teteDePont->nom . ')' : '' }} pour validation{{ $commercial ? ' : elle imprime votre ticket.' : '.' }}</p>
                 @endif
             </fieldset>
         </form>
@@ -96,9 +149,9 @@
                 $totAchats = $actives->filter(fn ($o) => $o->type_op === 'achat_uv' && $o->reglement === 'especes')->sum('montant');
                 $totRetours = $actives->filter(fn ($o) => in_array($o->type_op, ['retour_uv', 'annulation_uv'], true))->sum('montant');
             @endphp
-            <section class="sm-journal" aria-label="Journal des saisies de la session">
+            <section class="sm-journal" id="smJournal" aria-label="Journal des saisies de la session" @if ($commercial) data-auto="{{ route('saisie') }}" @endif>
                 <div class="sm-journal-tete">
-                    <h3>Journal <span class="hint" style="font-weight:400">· session du {{ \Illuminate\Support\Carbon::parse($session->journeeIso())->format('d/m/Y') }} · {{ $ops->count() }} saisie(s)</span></h3>
+                    <h3>{{ $commercial ? 'Mes saisies' : 'Journal' }} <span class="hint" style="font-weight:400">· session du {{ \Illuminate\Support\Carbon::parse($session->journeeIso())->format('d/m/Y') }} · {{ $ops->count() }} saisie(s)</span></h3>
                     <div class="sm-journal-totaux">
                         <span class="sm-j-pastille sm-j-achat">Achats espèces : <strong>{{ fcfa($totAchats) }}</strong></span>
                         <span class="sm-j-pastille sm-j-retour">Retours : <strong>{{ fcfa($totRetours) }}</strong></span>
@@ -109,7 +162,7 @@
                 @else
                     <div class="table-wrap">
                         <table class="sm-journal-table">
-                            <thead><tr><th>Heure</th><th>Opération</th><th>Téléphone / compte</th><th class="num">Montant</th><th>Statut</th><th>Saisi par</th></tr></thead>
+                            <thead><tr><th>Heure</th><th>Opération</th><th>Téléphone / compte</th><th class="num">Montant</th><th>Statut</th>@unless ($commercial)<th>Saisi par</th>@endunless</tr></thead>
                             <tbody>
                             @foreach ($ops->take(100) as $op)
                                 <tr class="{{ $classeLigne($op) }} {{ $op->statut === 'annulee' ? 'sm-j-annulee' : '' }}">
@@ -118,7 +171,7 @@
                                     <td>{{ $op->target() }}@if ($op->pdv?->responsable)<span class="cell-sub">{{ $op->pdv->responsable }}</span>@endif</td>
                                     <td class="num"><strong>{{ fcfa($op->montant) }}</strong></td>
                                     <td>@include('partials.op-statut', ['op' => $op])</td>
-                                    <td>{{ $op->createdBy?->nom ?? '—' }}</td>
+                                    @unless ($commercial)<td>{{ $op->createdBy?->nom ?? '—' }}</td>@endunless
                                 </tr>
                             @endforeach
                             </tbody>
@@ -139,7 +192,29 @@
     /* Téléphone | Type d'opération | Montant côte à côte ; empilés sur téléphone */
     .sm-grille { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; }
     .sm-grille > .sm-champ { flex:1 1 220px; }
-    .sm-grille > .sm-champ:nth-child(2) { flex-grow:1.3; }
+    .sm-label { font-weight:700; font-size:16px; }
+    .sm-label-ligne { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    .sm-lien-onglet { font-weight:700; font-size:14px; padding:6px 12px; border:2px solid var(--border-strong); border-radius:999px; text-decoration:none; color:var(--text); }
+    html.mode-caisse .sm-lien-onglet { display:none; }    /* Deux lignes de boutons : colonnes = moitié du nombre de types (3 colonnes sur téléphone) */
+    .sm-types { display:grid; grid-template-columns:repeat(var(--sm-cols, 5), minmax(0, 1fr)); gap:8px; }
+    .sm-type { min-height:0; padding:6px 4px; border:2px solid var(--border-strong); border-radius:10px; background:var(--surface); color:var(--text);
+               font:inherit; font-size:15px; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; line-height:1.1; text-align:center; }
+    .sm-type small { font-size:11px; font-weight:600; color:var(--text-muted); }
+    .sm-type-icone { font-size:20px; line-height:1; }
+    /* Sens du mouvement : orange quand l'UV / les espèces sortent de la caisse, bleu quand ils reviennent */
+    .sm-sens { margin-top:2px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; max-width:100%; }
+    .sm-sens b { font-size:11.5px; }
+    .sm-sens i { font-style:normal; font-weight:600; margin-left:2px; }
+    .sm-sens-sort { background:#fff1e6; color:#b45309; }
+    .sm-sens-entre { background:#e8f0fe; color:#1a56db; }
+    .sm-type.active .sm-sens { background:rgba(255,255,255,.22); color:#fff; }
+    .sm-type-green { border-color:#1a7f37; }
+    .sm-type-red { border-color:#c62828; }
+    .sm-type.active { background:#000; border-color:#000; color:#fff; box-shadow:0 0 0 3px var(--primary, #ff7900); }
+    .sm-type-green.active { background:#1a7f37; border-color:#1a7f37; }
+    .sm-type-red.active { background:#c62828; border-color:#c62828; }
+    .sm-type.active small { color:#fff; }
+    @media (max-width: 640px) { .sm-types { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; } .sm-type { font-size:14px; } }
     .sm-soldes { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
     .sm-solde { border:2px solid var(--border); border-radius:8px; padding:10px 14px; display:flex; flex-direction:column; gap:2px; background:var(--surface); }
     .sm-solde span { font-size:13px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.04em; }
@@ -161,12 +236,22 @@
     .sm-champ { display:flex; flex-direction:column; gap:6px; min-width:0; }
     .sm-champ.hidden { display:none; }
     .sm-champ label { font-weight:700; font-size:16px; }
-    .sm-champ input, .sm-champ select { height:58px; font-size:24px; font-weight:700; padding:0 14px; border:2px solid var(--border-strong); border-radius:8px; background:var(--surface); color:var(--text); width:100%; box-sizing:border-box; font-family:inherit; }
+    .sm-champ input:not([type=hidden]), .sm-champ select { height:58px; font-size:24px; font-weight:700; padding:0 14px; border:2px solid var(--border-strong); border-radius:8px; background:var(--surface); color:var(--text); width:100%; box-sizing:border-box; font-family:inherit; }
     .sm-champ select { font-size:20px; }
     .sm-champ input:focus, .sm-champ select:focus { outline:3px solid var(--primary); outline-offset:1px; }
     .sm-info { font-size:14px; min-height:18px; color:var(--text-muted); }
     .sm-info.ok { color:var(--ok); font-weight:600; }
     .sm-info.attention { color:var(--warning, #b45309); font-weight:600; }
+    .sm-puces { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+    .sm-puce { min-height:44px; padding:6px 14px; border:2px solid var(--border-strong); border-radius:999px; background:var(--surface); color:var(--text); font:inherit; font-size:16px; font-weight:700; cursor:pointer; display:inline-flex; flex-direction:column; align-items:center; justify-content:center; line-height:1.1; }
+    .sm-puce small { font-size:12px; font-weight:500; color:var(--text-muted); }
+    .sm-puce:active, .sm-puce.active { border-color:var(--primary); background:var(--primary); color:#fff; }
+    .sm-puce.active small { color:#fff; }
+    @media (max-width: 640px) {
+        .sm-champ input, .sm-champ select { height:56px; }
+        .sm-valider { position:sticky; bottom:8px; z-index:5; box-shadow:0 4px 14px rgba(0,0,0,.18); }
+        .sm-journal-table th:nth-child(3), .sm-journal-table td:nth-child(3) { white-space:normal; }
+    }
     .sm-valider { height:62px; border:0; border-radius:8px; background:var(--ok); color:#fff; font-size:22px; font-weight:800; cursor:pointer; font-family:inherit; }
     .sm-valider:hover { filter:brightness(1.08); }
     .sm-valider:disabled, fieldset:disabled .sm-valider { opacity:.5; cursor:not-allowed; }
@@ -223,6 +308,49 @@
   });
   type.addEventListener('change', majTel);
   majTel();
+
+  // Boutons « Type d'opération »
+  form.querySelectorAll('.sm-type').forEach(function (b) {
+    b.addEventListener('click', function () {
+      type.value = b.dataset.tile;
+      form.querySelectorAll('.sm-type').forEach(function (x) {
+        x.classList.toggle('active', x === b);
+        x.setAttribute('aria-checked', x === b ? 'true' : 'false');
+      });
+      majTel();
+      if (!tel.disabled && !tel.value) tel.focus(); else montant.focus();
+    });
+  });
+
+  // Puces « Mes PDV » et « Montants rapides » (écran commercial)
+  form.addEventListener('click', function (e) {
+    var b = e.target.closest('.sm-puce');
+    if (!b) return;
+    if (b.dataset.pdv) {
+      tel.value = b.dataset.pdv.replace(/(\d{2})(?=\d)/g, '$1 ');
+      majInfo();
+      montant.focus();
+    } else if (b.dataset.montant) {
+      montant.value = fmt(parseInt(b.dataset.montant, 10));
+    }
+    b.parentNode.querySelectorAll('.sm-puce').forEach(function (x) { x.classList.toggle('active', x === b); });
+  });
+
+  // Commercial : ses saisies se mettent à jour seules (en attente → validée par la tête de pont)
+  var journal = document.getElementById('smJournal');
+  if (journal && journal.dataset.auto && window.fetch && window.DOMParser) {
+    setInterval(function () {
+      if (document.hidden) return;
+      fetch(journal.dataset.auto, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'text/html' } })
+        .then(function (r) { return r.ok && !r.redirected ? r.text() : null; })
+        .then(function (html) {
+          if (!html) return;
+          var neuf = new DOMParser().parseFromString(html, 'text/html').getElementById('smJournal');
+          if (neuf) journal.innerHTML = neuf.innerHTML;
+        })
+        .catch(function () {});
+    }, 15000);
+  }
 
   form.addEventListener('submit', function (e) {
     var m = parseInt(chiffres(montant.value), 10) || 0;

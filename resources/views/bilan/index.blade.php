@@ -115,7 +115,7 @@
 
     <div class="dash-footer-meta">
         <span>{{ $bilan['ops_count'] }} opération(s) validée(s)@if ($periode) · soldes d'ouverture non inclus en mode période @endif</span>
-        @if ($session && !$session->isOpen())<span>Écart de clôture espèces : {{ fcfa($session->ecart_especes, true) }}</span>@endif
+        @if ($session && $session->especesCloturees())<span>Écart de clôture espèces : {{ fcfa($session->ecart_especes, true) }}</span>@endif
     </div>
 </section>
 @endsection

@@ -12,6 +12,46 @@
   var motifInput = document.getElementById('cancelMotifInput');
   var chips = dlg.querySelectorAll('[data-motif]');
   var AUTO_MS = 15000;
+  var CAISSE_MS = 5000;   // mode caisse : les saisies des commerciaux arrivent plus vite à l'écran
+
+  /* ---------- Mode caisse : plein écran tactile, retenu sur ce poste ---------- */
+  var root = document.documentElement;
+  var confirmDlg = document.getElementById('confirmValModal');
+  var aConfirmer = null;
+  function modeCaisse() { return root.classList.contains('mode-caisse'); }
+  // Entrée / sortie du mode caisse : mode-caisse.js (partagé avec la page Saisie)
+  document.addEventListener('modecaisse', function (e) {
+    setStatus(e.detail ? 'Actualisation auto · 5 s' : 'Actualisation auto · 15 s');
+  });
+
+  function ouvrirConfirmation(form, btn) {
+    var d = form.dataset;
+    document.getElementById('cvType').textContent = d.cType || '';
+    document.getElementById('cvCible').textContent = d.cCible || '';
+    document.getElementById('cvResp').textContent = d.cResp || '';
+    document.getElementById('cvMontant').textContent = d.cMontant || '';
+    document.getElementById('cvPar').textContent = d.cPar ? 'Saisi par ' + d.cPar : '';
+    var al = document.getElementById('cvAlerte');
+    al.hidden = !d.cAlerte;
+    al.textContent = d.cAlerte ? '⚠ ' + d.cAlerte : '';
+    document.getElementById('cvOk').textContent = '✓ ' + (d.cLibelle || 'Valider') + ' et imprimer';
+    aConfirmer = { form: form, btn: btn };
+    confirmDlg.showModal();
+  }
+  if (confirmDlg) {
+    document.getElementById('cvOk').addEventListener('click', function () {
+      if (!aConfirmer) return;
+      var f = aConfirmer.form, b = aConfirmer.btn;
+      aConfirmer = null;
+      confirmDlg.close();
+      var h = f.querySelector('input[name="imprimer"]');
+      if (!h) { h = document.createElement('input'); h.type = 'hidden'; h.name = 'imprimer'; f.appendChild(h); }
+      h.value = '1';
+      send(f, b);
+    });
+    confirmDlg.querySelectorAll('[data-close]').forEach(function (b) { b.addEventListener('click', function () { aConfirmer = null; confirmDlg.close(); }); });
+    confirmDlg.addEventListener('click', function (e) { if (e.target === confirmDlg) { aConfirmer = null; confirmDlg.close(); } });
+  }
   var url = location.href;
   var loading = false;
   var acting = false;
@@ -66,6 +106,7 @@
     var list = live.querySelector('.vcards');
     if (!list) return;
     var count = parseInt(list.dataset.pendingCount || '0', 10) || 0;
+    if (window.CaisseMode) window.CaisseMode.afficher(count);
     document.title = (count > 0 ? '(' + count + ') ' : '') + baseTitle;
     var ids = (list.dataset.pendingIds || '').split(',').filter(Boolean);
     var now = Date.now();
@@ -206,6 +247,8 @@
     if (!form.hasAttribute || !form.hasAttribute('data-val-action')) return;
     e.preventDefault();
     var btn = e.submitter || form.querySelector('[type="submit"]');
+    // Mode caisse : la validation passe par la confirmation en grand (puis ticket)
+    if (modeCaisse() && confirmDlg && form.hasAttribute('data-validate')) { ouvrirConfirmation(form, btn); return; }
     send(form, btn);
   });
 
@@ -248,17 +291,18 @@
   /* ---------- Actualisation automatique ---------- */
   function tick() {
     // Pas pendant la saisie d'un motif d'annulation ni quand l'onglet est en arrière-plan
-    if (document.hidden || dlg.open || acting) return;
+    if (document.hidden || dlg.open || acting || (confirmDlg && confirmDlg.open)) return;
+    if (!modeCaisse() && Date.now() - lastOk < AUTO_MS - 500) return;
     refresh({ silent: true });
   }
-  setInterval(tick, AUTO_MS);
+  setInterval(tick, CAISSE_MS);
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden && Date.now() - lastOk > 5000) tick();
   });
   window.addEventListener('online', tick);
 
   lastOk = Date.now();
-  setStatus('Actualisation auto · 15 s');
+  setStatus(modeCaisse() ? 'Actualisation auto · 5 s' : 'Actualisation auto · 15 s');
   trackPending(false);
   // Validation faite sans JavaScript (formulaire classique) : ticket transmis par la redirection
   if (live.dataset.ticketUrl) printTicket(live.dataset.ticketUrl);

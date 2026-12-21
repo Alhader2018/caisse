@@ -18,7 +18,32 @@ class SmsRecu extends Model
 
     protected function casts(): array
     {
-        return ['recu_le' => 'datetime'];
+        return ['recu_le' => 'datetime', 'traite_le' => 'datetime'];
+    }
+
+    public function estTraite(): bool
+    {
+        return $this->traite_le !== null;
+    }
+
+    /** Marque le SMS traité (ou non traité). L'opération saisie depuis le SMS est gardée en lien. */
+    public function marquerTraite(bool $traite, ?User $par = null, ?int $operationId = null): void
+    {
+        $this->forceFill($traite
+            ? ['traite_le' => $this->traite_le ?? now(), 'traite_par' => $this->traite_par ?? $par?->id, 'operation_id' => $operationId ?? $this->operation_id]
+            : ['traite_le' => null, 'traite_par' => null, 'operation_id' => null])->save();
+    }
+
+    public function traitePar(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'traite_par');
+    }
+
+    /** Huit derniers chiffres du numéro de l'expéditeur : clé du contact (« +22376000001 » → « 76000001 »). */
+    public function cleContact(): string
+    {
+        $chiffres = preg_replace('/\D/', '', $this->expediteur);
+        return strlen($chiffres) >= 8 ? substr($chiffres, -8) : $this->expediteur;
     }
 
     public function teteDePont(): BelongsTo

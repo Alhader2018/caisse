@@ -24,8 +24,10 @@ class SaisieController extends Controller
             if (!$editing || !$user->canAccessTdp((int) $editing->tete_de_pont_id)) {
                 return redirect()->route('saisie')->with('error', 'Opération introuvable.');
             }
-            if (!$editing->session?->isOpen()) {
-                return redirect()->route('journal')->with('error', 'Opération verrouillée : sa session est clôturée. Saisissez une opération de correction.');
+            if (!$editing->session || $editing->session->verrouillePour($editing->type_op, $editing->reglement)) {
+                return redirect()->route('journal')->with('error', $editing->session?->isOpen()
+                    ? 'Opération en espèces verrouillée : les espèces de la journée sont clôturées.'
+                    : 'Opération verrouillée : sa session est clôturée. Saisissez une opération de correction.');
             }
             if ($user->isAgent() && $editing->statut !== 'en_attente') {
                 return redirect()->route('journal')->with('error', 'Opération déjà traitée par la tête de pont : modification impossible.');
@@ -35,6 +37,15 @@ class SaisieController extends Controller
         $ops = $session
             ? $session->operations()->with(['createdBy', 'pdv'])->orderByDesc('id')->get()
             : collect();
+        // Commercial : écran téléphone avec ses seules saisies du jour, ses PDV en un appui
+        $portefeuille = collect();
+        if ($user->isCommercial()) {
+            $ops = $ops->where('created_by', $user->id)->values();
+            if ($user->commercial_id) {
+                $portefeuille = \App\Models\Pdv::where('commercial_id', $user->commercial_id)
+                    ->where('actif', true)->orderBy('responsable')->orderBy('numero')->limit(60)->get(['numero', 'responsable']);
+            }
+        }
 
         $summary = $session ? $caisse->summary($session, $ops) : null;
         $available = $session ? $caisse->available($session, $user->isAgent(), $editing?->id) : null;
@@ -60,13 +71,28 @@ class SaisieController extends Controller
         // En modification, le type d'origine reste affiché (il peut être conservé) ; sinon, une tuile non autorisée
         // (dernière utilisée, préremplissage depuis un SMS…) est remplacée par la première tuile autorisée.
         $tuiles = $user->tuilesSaisie();
+        // Espèces clôturées : seules les opérations sans espèces restent proposées
+        $especesCloturees = (bool) $session?->especesCloturees();
+        if ($especesCloturees) {
+            $tuiles = array_values(array_filter($tuiles, fn ($k) => isset(Caisse::TILES[$k])
+                && !Caisse::mouvementEspeces(Caisse::TILES[$k]['type_op'], Caisse::TILES[$k]['reglement'])));
+        }
+        // Écran simplifié de la tête de pont : les opérations rares (banque, autre TDP, entrées / sorties de caisse)
+        // sont dans l'onglet « Banques » ; l'onglet Saisie ne garde que les opérations courantes avec les PDV.
+        $interfaceSimple = ($tdp?->saisieSimple() || $user->isCommercial()) && !$editing;
+        $ongletBanque = false;
+        if ($interfaceSimple && $user->canManage()) {
+            $ongletBanque = $request->query('onglet') === 'banque';
+            $tuiles = array_values(array_filter($tuiles, fn ($k) => in_array($k, Caisse::TUILES_BANQUE, true) === $ongletBanque));
+        }
         if (!in_array($prefill['tile'], $tuiles, true)) {
             $origine = $editing ? Caisse::tileKey($editing->type_op, $editing->reglement) : null;
             if ($origine && $prefill['tile'] === $origine) {
                 $tuiles[] = $origine;
-            } else {
+            } elseif ($tuiles) {
                 $prefill['tile'] = $tuiles[0];
             }
+            // Aucune tuile possible (agent limité aux opérations en espèces, espèces clôturées) : saisie verrouillée
         }
 
         $otherTdps =TeteDePont::where('actif', true)->when($tdp, fn ($q) => $q->whereKeyNot($tdp->id))->orderBy('nom')->get();
@@ -75,6 +101,7 @@ class SaisieController extends Controller
             'tdp' => $tdp,
             'session' => $session,
             'stale' => $caisse->isStale($session),
+            'especesCloturees' => $especesCloturees,
             'todaySession' => $tdp ? $caisse->sessionForDay($tdp->id, CaisseService::today()) : null,
             'ops' => $ops,
             'summary' => $summary,
@@ -84,7 +111,9 @@ class SaisieController extends Controller
             'tuiles' => $tuiles,
             // Interface simplifiée choisie par la tête de pont ; une modification garde l'interface complète
             // (motif, heure, référence…)
-            'interfaceSimple' => $tdp?->saisieSimple() && !$editing,
+            'interfaceSimple' => $interfaceSimple,
+            'ongletBanque' => $ongletBanque,
+            'portefeuille' => $portefeuille,
             'otherTdps' => $otherTdps,
             'clientData' => [
                 'tiles' => Caisse::TILES,

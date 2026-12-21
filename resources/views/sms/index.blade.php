@@ -32,6 +32,7 @@
         <input name="date" type="date" value="{{ $date }}" max="{{ now()->toDateString() }}" aria-label="Journée">
         <input name="q" type="search" value="{{ $q }}" placeholder="Rechercher un numéro, un montant…" aria-label="Recherche">
         @if ($tous)<input type="hidden" name="tous" value="1">@endif
+        <input type="hidden" name="statut" value="{{ $statut }}">
         <button type="submit" class="btn btn-sm btn-primary">Filtrer</button>
         @if ($q !== '' || !$estAujourdhui)<a class="btn btn-sm" href="{{ route('sms') }}">Aujourd'hui</a>@endif
     </form>
@@ -48,7 +49,7 @@
     <div id="smsZone">
         <div class="section-header">
             <div>
-                <h2>SMS reçus <span class="badge badge-muted" style="margin-left:6px">{{ $smsList->count() }}</span></h2>
+                <h2>SMS reçus <span class="badge badge-muted" style="margin-left:6px">{{ $compteurs['tous'] }}</span></h2>
                 <p class="hint" style="margin:2px 0 0">SMS de l'opérateur relayés depuis le téléphone de la tête de pont {{ $tdpNom }} · {{ $fr($date) }} · consultation seule</p>
             </div>
             <div style="text-align:right">
@@ -100,41 +101,86 @@
             </p>
         @endif
 
+        {{-- Statut : non traités (à saisir), traités (opération saisie depuis le SMS ou marqué à la main), tous --}}
+        @php
+            $lienStatut = fn (string $s) => route('sms', array_filter(['date' => $estAujourdhui ? null : $date, 'q' => $q ?: null, 'tous' => $tous ? 1 : null, 'statut' => $s]));
+            $libellesStatut = ['non_traites' => 'Non traités', 'traites' => 'Traités', 'tous' => 'Tous'];
+            $peutMarquer = !auth()->user()->isConsulter();
+        @endphp
+        <nav class="sms-statuts no-print" aria-label="Statut des SMS">
+            @foreach ($libellesStatut as $cle => $libelle)
+                <a href="{{ $lienStatut($cle) }}" class="sms-statut {{ $statut === $cle ? 'actif' : '' }} sms-statut-{{ $cle }}" @if ($statut === $cle) aria-current="page" @endif>
+                    {{ $libelle }} <span class="sms-statut-nb">{{ $compteurs[$cle] }}</span>
+                </a>
+            @endforeach
+        </nav>
+
         <div class="sms-list">
-            @forelse ($smsList as $sms)
-                <article class="sms-item {{ $sms->recu_le->gte($seuilRecent) ? 'recent' : '' }}" data-id="{{ $sms->id }}">
-                    <div class="sms-heure">
-                        {{ $sms->recu_le->format('H:i') }}
-                        <small>{{ $sms->recu_le->format('s') }} s</small>
-                    </div>
-                    <div>
-                        <div class="sms-entete">
-                            <strong>{{ $sms->expediteur }}</strong>
-                            @if ($sms->recu_le->gte($seuilRecent))<span class="badge badge-warn">Nouveau</span>@endif
-                            @if ($sms->appareil)<span>· {{ $sms->appareil }}</span>@endif
-                            @if (!$sms->tete_de_pont_id)<span class="badge badge-muted" title="Reçu avec le jeton global SMS_RELAIS_TOKEN : visible par l'administrateur seulement">Jeton global</span>@endif
-                        </div>
-                        <div class="sms-message">{{ $sms->message }}</div>
-                        @php
-                            // Numéro de l'expéditeur sur 8 chiffres (« +22376000001 » → « 76000001 ») pour préremplir la saisie
-                            $chiffresExp = preg_replace('/\D/', '', $sms->expediteur);
-                        @endphp
-                        {{-- Les opérations proposées (lues dans le SMS) sont ajoutées par le script avant ce bouton --}}
-                        <div class="sms-actions no-print" data-id="{{ $sms->id }}" data-expediteur="{{ $sms->expediteur }}"
-                             data-heure="{{ $sms->recu_le->format('H:i') }}" data-message="{{ $sms->message }}">
-                            <button type="button" class="btn btn-sm btn-primary btn-saisir-sms btn-saisie-libre"
-                                    data-id="{{ $sms->id }}" data-pdv="{{ strlen($chiffresExp) >= 8 ? substr($chiffresExp, -8) : '' }}"
-                                    data-titre="{{ $sms->recu_le->format('H:i') }} · {{ $sms->expediteur }}" data-message="{{ $sms->message }}">Saisir l'opération</button>
-                        </div>
-                    </div>
-                </article>
+            @forelse ($groupes as $g)
+                <details class="sms-groupe {{ $g['non_traites'] > 0 ? 'a-traiter' : 'tout-traite' }}" data-contact="{{ $g['cle'] }}" open>
+                    <summary>
+                        <span class="sms-groupe-nom">{{ $g['nom'] ?? $g['numero'] }}</span>
+                        @if ($g['nom'])<span class="sms-groupe-num">{{ $g['numero'] }}</span>@endif
+                        <span class="sms-groupe-compte">
+                            {{ $g['sms']->count() }} SMS
+                            @if ($g['non_traites'] > 0)<span class="badge badge-warn">{{ $g['non_traites'] }} à traiter</span>@else<span class="badge badge-ok">Tout traité</span>@endif
+                        </span>
+                    </summary>
+                    @foreach ($g['sms'] as $sms)
+                        <article class="sms-item {{ $sms->recu_le->gte($seuilRecent) ? 'recent' : '' }} {{ $sms->estTraite() ? 'traite' : '' }}" data-id="{{ $sms->id }}">
+                            <div class="sms-heure">
+                                {{ $sms->recu_le->format('H:i') }}
+                                <small>{{ $sms->recu_le->format('s') }} s</small>
+                            </div>
+                            <div>
+                                <div class="sms-entete">
+                                    @if ($sms->estTraite())
+                                        <span class="sms-badge-saisi" title="{{ $sms->traite_le->format('d/m/Y H:i') }}{{ $sms->traitePar ? ' · ' . $sms->traitePar->nom : '' }}">✓ Traité{{ $sms->operation_id ? ' (opération saisie)' : '' }}</span>
+                                    @else
+                                        <span class="badge badge-warn">À traiter</span>
+                                    @endif
+                                    @if ($sms->recu_le->gte($seuilRecent))<span class="badge badge-warn">Nouveau</span>@endif
+                                    @if ($sms->appareil)<span>· {{ $sms->appareil }}</span>@endif
+                                    @if (!$sms->tete_de_pont_id)<span class="badge badge-muted" title="Reçu avec le jeton global SMS_RELAIS_TOKEN : visible par l'administrateur seulement">Jeton global</span>@endif
+                                </div>
+                                <div class="sms-message">{{ $sms->message }}</div>
+                                @php
+                                    // Numéro de l'expéditeur sur 8 chiffres (« +22376000001 » → « 76000001 ») pour préremplir la saisie
+                                    $chiffresExp = preg_replace('/\D/', '', $sms->expediteur);
+                                @endphp
+                                {{-- Les opérations proposées (lues dans le SMS) sont ajoutées par le script avant ce bouton --}}
+                                <div class="sms-actions no-print" data-id="{{ $sms->id }}" data-expediteur="{{ $sms->expediteur }}"
+                                     data-heure="{{ $sms->recu_le->format('H:i') }}" data-message="{{ $sms->message }}" data-traite="{{ $sms->estTraite() ? 1 : 0 }}">
+                                    <button type="button" class="btn btn-sm {{ $sms->estTraite() ? '' : 'btn-primary' }} btn-saisir-sms btn-saisie-libre"
+                                            data-id="{{ $sms->id }}" data-pdv="{{ strlen($chiffresExp) >= 8 ? substr($chiffresExp, -8) : '' }}"
+                                            data-titre="{{ $sms->recu_le->format('H:i') }} · {{ $sms->expediteur }}" data-message="{{ $sms->message }}">{{ $sms->estTraite() ? 'Saisir une autre opération' : "Saisir l'opération" }}</button>
+                                    @if ($peutMarquer)
+                                        <form method="post" action="{{ route('sms.traiter', $sms) }}" class="sms-marquer">
+                                            @csrf
+                                            <input type="hidden" name="traite" value="{{ $sms->estTraite() ? 0 : 1 }}">
+                                            <button type="submit" class="btn btn-sm">{{ $sms->estTraite() ? 'Remettre à traiter' : 'Marquer traité' }}</button>
+                                        </form>
+                                    @endif
+                                </div>
+                            </div>
+                        </article>
+                    @endforeach
+                </details>
             @empty
                 <div class="sms-vide">
-                    {{ $q !== '' ? 'Aucun SMS ne correspond à « ' . $q . ' » pour cette journée.' : 'Aucun SMS reçu pour cette journée.' }}
+                    @if ($q !== '')
+                        Aucun SMS ne correspond à « {{ $q }} » pour cette journée.
+                    @elseif ($statut === 'non_traites' && $compteurs['tous'] > 0)
+                        Tous les SMS de cette journée sont traités. <a href="{{ $lienStatut('tous') }}">Voir tous les SMS</a>
+                    @elseif ($statut === 'traites' && $compteurs['tous'] > 0)
+                        Aucun SMS traité pour cette journée.
+                    @else
+                        Aucun SMS reçu pour cette journée.
+                    @endif
                 </div>
             @endforelse
         </div>
-        @if ($smsList->count() >= 500)
+        @if ($compteurs[$statut] > 500)
             <p class="hint">Seuls les 500 SMS les plus récents sont affichés : affinez la recherche.</p>
         @endif
     </div>
@@ -156,7 +202,22 @@
 
 <style>
     .sms-actions { margin-top:8px; }
-    .sms-item.saisi { opacity:.75; }
+    .sms-item.saisi, .sms-item.traite { opacity:.75; }
+    .sms-item.traite { border-left:5px solid var(--ok); }
+    .sms-marquer { display:inline; margin:0; }
+    .sms-statuts { display:flex; gap:6px; flex-wrap:wrap; margin:0 0 12px; }
+    .sms-statut { display:inline-flex; align-items:center; gap:6px; padding:6px 14px; border:1px solid var(--border); border-radius:999px; background:var(--surface); color:var(--text); text-decoration:none; font-weight:600; font-size:14px; }
+    .sms-statut.actif { background:var(--primary); border-color:var(--primary); color:#fff; }
+    .sms-statut-nb { min-width:22px; text-align:center; padding:0 6px; border-radius:999px; background:rgba(0,0,0,.08); font-size:12px; }
+    .sms-statut.actif .sms-statut-nb { background:rgba(255,255,255,.25); }
+    .sms-groupe { border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--surface-2, var(--surface)); }
+    .sms-groupe.a-traiter { border-left:5px solid var(--warning); }
+    .sms-groupe.tout-traite { border-left:5px solid var(--ok); }
+    .sms-groupe > summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:10px 14px; cursor:pointer; font-size:15px; }
+    .sms-groupe-nom { font-weight:800; }
+    .sms-groupe-num { color:var(--text-muted); font-size:13px; }
+    .sms-groupe-compte { margin-left:auto; display:inline-flex; gap:6px; align-items:center; font-size:13px; color:var(--text-muted); }
+    .sms-groupe > .sms-item { margin:0 10px 10px; }
     .sms-actions { display:flex; flex-wrap:wrap; gap:6px; }
     .btn-prop-attention { background:var(--warning-soft); border-color:var(--warning); color:var(--text); }
     .sms-badge-saisi { background:var(--ok-soft); color:var(--ok); border-radius:999px; padding:2px 8px; font-size:12px; font-weight:700; }
@@ -212,29 +273,21 @@
     });
   }
 
-  // SMS déjà saisis depuis ce poste : repère « ✓ Saisi » (aide-mémoire de l'agent, rien n'est bloqué)
+  // Le statut « Traité » vient du serveur (partagé par tous les postes). Ici, seules les opérations proposées
+  // déjà saisies depuis ce poste sont cochées « ✓ » (utile pour un SMS qui annonce plusieurs opérations).
   function marquerSaisis() {
     ajouterPropositions();
     var l = lireSaisis();
     document.querySelectorAll('.sms-actions[data-id]').forEach(function (zone) {
-      var article = zone.closest('.sms-item');
-      var props = zone.querySelectorAll('.btn-prop');
-      props.forEach(function (b) {
+      var traite = zone.getAttribute('data-traite') === '1';
+      zone.querySelectorAll('.btn-prop').forEach(function (b) {
         if (l.indexOf(b.getAttribute('data-cle')) >= 0 && b.textContent.indexOf('✓') !== 0) {
           b.textContent = '✓ ' + b.textContent.replace(/^Saisir : /, '');
           b.classList.remove('btn-primary');
+        } else if (traite) {
+          b.classList.remove('btn-primary');
         }
       });
-      var toutes = props.length > 0 && Array.prototype.every.call(props, function (b) { return l.indexOf(b.getAttribute('data-cle')) >= 0; });
-      if ((toutes || l.indexOf(zone.getAttribute('data-id')) >= 0) && article && !article.classList.contains('saisi')) {
-        article.classList.add('saisi');
-        var badge = document.createElement('span');
-        badge.className = 'sms-badge-saisi'; badge.textContent = '✓ Saisi';
-        var entete = article.querySelector('.sms-entete');
-        if (entete) entete.appendChild(badge);
-        var libre = zone.querySelector('.btn-saisie-libre');
-        if (libre) { libre.textContent = 'Saisir une autre opération'; libre.classList.remove('btn-primary'); }
-      }
     });
   }
   window.smsMarquerSaisis = marquerSaisis;
@@ -245,7 +298,9 @@
     document.getElementById('saisieModalSms').textContent = bouton.getAttribute('data-message');
     var params = bouton.getAttribute('data-params');
     var pdv = bouton.getAttribute('data-pdv');
-    cadre.src = URL_SAISIE + '?embed=1' + (params ? '&' + params : (pdv ? '&pdv=' + encodeURIComponent(pdv) : ''));
+    // sms= : le SMS passe en « traité » dès que l'opération est enregistrée
+    cadre.src = URL_SAISIE + '?embed=1&sms=' + encodeURIComponent(bouton.getAttribute('data-id') || '')
+      + (params ? '&' + params : (pdv ? '&pdv=' + encodeURIComponent(pdv) : ''));
     modal.hidden = false;
     document.body.style.overflow = 'hidden';
   }
@@ -269,6 +324,7 @@
     if (smsOuvert) noterSaisi(smsOuvert);
     fermer();
     marquerSaisis();
+    if (window.smsRafraichir) window.smsRafraichir(); // statut « Traité » enregistré par le serveur
     if (window.showToast) window.showToast(e.data.message || 'Opération enregistrée.');
   });
   marquerSaisis();
@@ -282,8 +338,8 @@
     var el = document.activeElement;
     return el && /^(INPUT|TEXTAREA|SELECT|IFRAME)$/.test(el.tagName);
   }
-  setInterval(function () {
-    if (document.hidden || enSaisie()) return;
+  function rafraichir(force) {
+    if (!force && (document.hidden || enSaisie())) return;
     fetch(window.location.href, { headers: { 'X-Requested-With': 'XMLHttpRequest' }, credentials: 'same-origin' })
       .then(function (r) {
         if (r.redirected || !r.ok) throw new Error('session');
@@ -292,14 +348,39 @@
       .then(function (html) {
         var neuf = new DOMParser().parseFromString(html, 'text/html').getElementById('smsZone');
         var zone = document.getElementById('smsZone');
-        if (neuf && zone && !enSaisie()) {
+        if (neuf && zone && (force || !enSaisie())) {
+          // Les contacts repliés par l'utilisateur le restent
+          var replies = Array.prototype.map.call(zone.querySelectorAll('.sms-groupe:not([open])'), function (d) { return d.getAttribute('data-contact'); });
           zone.innerHTML = neuf.innerHTML;
+          replies.forEach(function (c) {
+            var d = zone.querySelector('.sms-groupe[data-contact="' + (window.CSS && CSS.escape ? CSS.escape(c) : c) + '"]');
+            if (d) d.removeAttribute('open');
+          });
           if (window.smsAlerteMarquerPage) window.smsAlerteMarquerPage(); // nouveaux SMS en rouge
-          if (window.smsMarquerSaisis) window.smsMarquerSaisis();         // SMS déjà saisis
+          if (window.smsMarquerSaisis) window.smsMarquerSaisis();         // opérations proposées déjà saisies
         }
       })
       .catch(function () { /* réseau coupé ou session expirée : on réessaiera au prochain tour */ });
-  }, 20000);
+  }
+  window.smsRafraichir = function () { rafraichir(true); };
+  setInterval(rafraichir, 20000);
+
+  // « Marquer traité » / « Remettre à traiter » sans recharger la page
+  document.addEventListener('submit', function (e) {
+    var form = e.target.closest('.sms-marquer');
+    if (!form) return;
+    e.preventDefault();
+    var bouton = form.querySelector('button');
+    if (bouton) bouton.disabled = true;
+    fetch(form.action, { method: 'POST', body: new FormData(form), credentials: 'same-origin',
+      headers: { 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' } })
+      .then(function (r) { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
+      .then(function (d) {
+        if (window.showToast) window.showToast(d.traite ? 'SMS marqué traité.' : 'SMS remis dans les SMS à traiter.');
+        rafraichir(true);
+      })
+      .catch(function () { form.submit(); }); // jeton expiré ou réseau : envoi classique
+  });
 })();
 </script>
 @endpush
