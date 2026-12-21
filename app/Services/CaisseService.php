@@ -508,12 +508,31 @@ class CaisseService
         }
     }
 
+    /**
+     * Fichier de rattachement : chaque PDV a un type (RNS, RS, kiosque). Une tête de pont ne reçoit que les types
+     * cochés sur son compte (Paramètres › Utilisateurs). PDV de type inconnu ou absent de l'annuaire : accepté.
+     */
+    private function assertTypePdvAccepte(int $tdpId, array $clean): void
+    {
+        if (!Caisse::needsPdv($clean['type_op']) || ($clean['pdv_numero'] ?? '') === '') {
+            return;
+        }
+        $type = Pdv::whereKey($clean['pdv_numero'])->value('type');
+        $tdp = TeteDePont::find($tdpId);
+        if ($tdp && !$tdp->accepteTypePdv($type)) {
+            $acceptes = implode(', ', array_map(fn ($t) => Caisse::TYPES_PDV[$t], $tdp->typesPdv()));
+            throw new CaisseException('Le PDV ' . Caisse::formatPdv($clean['pdv_numero']) . ' est de type ' . Caisse::TYPES_PDV[$type]
+                . " : la tête de pont « {$tdp->nom} » ne reçoit que les PDV {$acceptes}.");
+        }
+    }
+
     public function createOperation(User $user, int $tdpId, array $data): array
     {
         $this->assertTdpAccess($user, $tdpId);
         $this->assertTdpActive($tdpId);
         $clean = $this->cleanOperationData($data);
         $this->assertTypeAutorise($user, $clean['type_op'], $clean['reglement']);
+        $this->assertTypePdvAccepte($tdpId, $clean);
 
         return DB::transaction(function () use ($user, $tdpId, $clean, $data) {
             $open = $this->openSession($tdpId);
@@ -618,6 +637,9 @@ class CaisseService
         $this->assertTdpActive((int) $op->tete_de_pont_id);
         $clean = $this->cleanOperationData($data);
         // Le type d'origine peut être conservé ; seul un changement vers un type non autorisé est refusé
+        if ($clean['pdv_numero'] !== (string) $op->pdv_numero) {
+            $this->assertTypePdvAccepte((int) $op->tete_de_pont_id, $clean);
+        }
         if (Caisse::tileKey($clean['type_op'], $clean['reglement']) !== Caisse::tileKey((string) $op->type_op, (string) $op->reglement)) {
             $this->assertTypeAutorise($user, $clean['type_op'], $clean['reglement']);
         }

@@ -3,6 +3,7 @@
 @section('content')
 @use('App\Support\Caisse')
 <section class="tab-panel" data-tab-panel="validation">
+@include('partials.onglets-caisse', ['actif' => 'operations'])
 <div id="valLive" data-ticket-url="{{ session('ticket_url') }}">
     <div class="val-header val-header-compact">
         <div class="val-header-right no-print">
@@ -11,7 +12,6 @@
                 <span class="val-bal-chip">UV dispo : <strong>{{ $available ? fcfa($available['uv']) : ($todaySession ? 'Journée clôturée' : 'Session fermée') }}</strong></span>
             </div>
             <a class="val-ticket-chip {{ $ticketAuto ? 'on' : '' }}" href="{{ route('admin.ticket') }}" title="Changer dans Paramètres → Ticket de caisse">🖨 Ticket auto : {{ $ticketAuto ? 'activé' : 'désactivé' }}</a>
-            <button type="button" class="btn btn-sm btn-primary val-mode-caisse-btn" data-mode-caisse title="Plein écran tactile : grosses cartes, confirmation puis ticket à chaque validation">🖐 Mode caisse</button>
             <span id="valRefreshStatus" class="val-refresh-status" aria-live="polite"></span>
             <a class="btn btn-sm" data-val-refresh href="{{ route('validation', ['filtre' => $filter]) }}">Actualiser</a>
         </div>
@@ -54,6 +54,8 @@
                     $op->commentaire,
                 ]);
                 $reception = $op->isReceptionAAccepter();
+                // Numéro du commercial qui a saisi (fiche commercial liée à son compte)
+                $numCom = $op->createdBy?->commercial?->numero ? Caisse::formatPdv($op->createdBy->commercial->numero) : null;
                 $transfertNote = null;
                 if ($op->isTransfert() && $op->liee) {
                     $autre = $op->liee->teteDePont?->nom ?? 'autre tête de pont';
@@ -72,7 +74,7 @@
                         <span class="vcard-type">{{ $op->shortLabel() }}</span>
                         <span class="badge badge-{{ Caisse::reglementBadge($op->type_op, $op->reglement) }}">{{ $op->reglementLabel() }}</span>
                     </div>
-                    @if ($op->createdBy)<div class="vcard-par">{{ $op->createdBy->nom }}</div>@endif
+                    @if ($op->createdBy)<div class="vcard-par">{{ $op->createdBy->nom }}@if ($numCom)<small> · {{ $numCom }}</small>@endif</div>@endif
                     <div class="vcard-target">
                         <span class="val-pdv-number">{{ $op->target() }}</span>
                         @if ($op->pdv?->responsable)<span class="vcard-resp">{{ $op->pdv->responsable }}</span>@endif
@@ -91,7 +93,7 @@
                     @if ($pending && $session)
                         <form class="inline-form" data-val-action data-validate method="post" action="{{ route('operations.validate', $op) }}"
                               data-c-type="{{ $op->fullLabel() }}" data-c-cible="{{ $op->target() }}" data-c-resp="{{ $op->pdv?->responsable }}"
-                              data-c-par="{{ $op->createdBy?->nom }}" data-c-montant="{{ fcfa($op->montant) }}"
+                              data-c-par="{{ trim(($op->createdBy?->nom ?? '') . ($numCom ? ' · ' . $numCom : '')) }}" data-c-montant="{{ fcfa($op->montant) }}"
                               data-c-alerte="{{ implode(' · ', array_filter([$petit, $warn])) }}" data-c-libelle="{{ $reception ? 'Accepter' : 'Valider' }}">@csrf
                             <button type="submit" class="btn-val-ok btn-val-big">{{ $reception ? '✓ Accepter' : '✓ Valider' }}</button>
                         </form>
@@ -121,7 +123,6 @@
 </div>
 </section>
 
-<button type="button" class="mode-caisse-quitter no-print" data-mode-caisse-off>✕ Quitter le mode caisse</button>
 
 {{-- Mode caisse : confirmation en grand avant chaque validation, puis ticket POS --}}
 <dialog id="confirmValModal" class="modal modal-compact confirm-val">
@@ -167,17 +168,16 @@
 
 <style>
     .vcard-par { display:none; }
-    .mode-caisse-quitter { display:none; }
-    /* ---------- Mode caisse (écran tactile de la tête de pont) ---------- */
-    html.mode-caisse .orange-header-band, html.mode-caisse .stale-session-bar, html.mode-caisse .val-toolbar,
-    html.mode-caisse .val-mode-caisse-btn, html.mode-caisse .val-ticket-chip, html.mode-caisse [data-val-refresh] { display:none !important; }
-    html.mode-caisse .mode-caisse-quitter { display:block; position:fixed; right:12px; bottom:12px; z-index:50; padding:12px 18px; border:0; border-radius:999px; background:#000; color:#fff; font:inherit; font-size:16px; font-weight:700; opacity:.8; }
-    html.mode-caisse .app-content-wrap { padding-top:10px; }
+    /* ---------- Mode caisse (écran tactile de la tête de pont) : type, commercial, montant, boutons ---------- */
+    html.mode-caisse .val-toolbar, html.mode-caisse .val-ticket-chip, html.mode-caisse [data-val-refresh] { display:none !important; }
+    html.mode-caisse .vcard-time, html.mode-caisse .val-order-num, html.mode-caisse .vcard-main > .cell-sub { display:none; }
+    html.mode-caisse .vcard { border-radius:16px; border:2px solid #000; border-left:10px solid var(--primary, #ff7900); }
+    .vcard-par small { font-size:.8em; font-weight:700; color:#3d3d3d; }
     html.mode-caisse .val-bal-chip { font-size:18px; padding:8px 14px; }
     html.mode-caisse .vcards { gap:14px; padding-bottom:70px; }
     html.mode-caisse .vcard { grid-template-columns:minmax(0, 1fr) auto 300px; padding:18px 20px; border-left-width:8px; }
     html.mode-caisse .vcard-par { display:block; font-size:20px; font-weight:800; color:var(--primary, #ff7900); margin-bottom:2px; }
-    html.mode-caisse .vcard-type { font-size:18px; }
+    html.mode-caisse .vcard-type { font-size:24px; }
     html.mode-caisse .vcard-target .val-pdv-number { font-size:24px; }
     html.mode-caisse .vcard-resp { font-size:18px; }
     html.mode-caisse .vcard-amount .val-amount { font-size:32px; }
@@ -202,5 +202,5 @@
 
 @push('scripts')
 <script src="{{ asset('js/ticket-print.js') }}?v=1" defer></script>
-<script src="{{ asset('js/validation.js') }}?v=6" defer></script>
+<script src="{{ asset('js/validation.js') }}?v=7" defer></script>
 @endpush

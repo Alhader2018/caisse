@@ -64,7 +64,9 @@ class CommercialTest extends TestCase
         $this->actingAs($this->com)->get(route('saisie'))->assertOk()
             ->assertSee('Boutique Kaba')->assertSee('Mes saisies')
             ->assertSee(fcfa(300000), false)->assertDontSee(fcfa(450000), false)
-            ->assertDontSee('Solde espèces');
+            ->assertDontSee('Solde espèces')
+            ->assertSee('data-tile="achat_uv:especes"', false)->assertDontSee('<select id="smType"', false)
+            ->assertDontSee('Mode caisse');
 
         $this->actingAs($this->com)->get(route('journal'))->assertOk()->assertSee(fcfa(300000), false)->assertDontSee(fcfa(450000), false);
     }
@@ -84,12 +86,39 @@ class CommercialTest extends TestCase
         $op = Operation::firstOrFail();
 
         $page = $this->actingAs($this->tdp)->get(route('validation'))->assertOk();
-        $page->assertSee('Mode caisse')->assertSee('data-c-par="Awa"', false);
+        $page->assertSee('Mode caisse')->assertSee('data-c-par="Awa · ' . fpdv('77000000') . '"', false)
+            ->assertSee(route('saisie'), false)->assertSee('📋 Opérations');
 
         $this->actingAs($this->tdp)->postJson(route('operations.validate', $op), ['imprimer' => '1'])
             ->assertOk()->assertJsonPath('ok', true)
             ->assertJsonPath('ticket_url', route('operations.ticket', [$op, 'auto' => 1]));
         $this->assertSame('validee', $op->fresh()->statut);
+    }
+
+    public function test_onglet_operations_compte_les_operations_a_valider(): void
+    {
+        $this->saisir($this->com, 300000);
+        $this->saisir($this->com2, 450000, '76000002');
+        $this->actingAs($this->tdp)->getJson(route('validation.compte'))->assertOk()->assertJsonPath('en_attente', 2);
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('✍ Saisie')->assertSee('id="mcNb"', false);
+        $this->actingAs($this->com)->getJson(route('validation.compte'))->assertForbidden();
+    }
+
+    public function test_onglet_banques_regroupe_les_operations_rares_de_la_tete_de_pont(): void
+    {
+        $this->t1->update(['saisie_interface' => 'simple']);
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()
+            ->assertSee('data-tile="achat_uv:especes"', false)->assertDontSee('data-tile="depot_caisse:especes"', false)
+            ->assertDontSee('data-tile="appro_uv:banque"', false)->assertSee('🏦 Banques');
+        $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'banque']))->assertOk()
+            ->assertSee('data-tile="depot_caisse:especes"', false)->assertSee('data-tile="envoi_uv:banque"', false)
+            ->assertDontSee('data-tile="achat_uv:especes"', false)->assertSee('name="onglet" value="banque"', false);
+
+        // Après l'enregistrement, on reste dans l'onglet Banques
+        $this->actingAs($this->tdp)->post(route('operations.store'), [
+            'tile' => 'apport_caisse:especes', 'montant' => '200000', 'montant_confirme' => '200000',
+            'compte_libelle' => 'Retrait banque', 'onglet' => 'banque',
+        ])->assertRedirect(route('saisie', ['onglet' => 'banque']));
     }
 
     public function test_sans_mode_caisse_le_ticket_suit_le_reglage_de_la_tete_de_pont(): void

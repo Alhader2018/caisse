@@ -77,6 +77,14 @@ class SaisieController extends Controller
             $tuiles = array_values(array_filter($tuiles, fn ($k) => isset(Caisse::TILES[$k])
                 && !Caisse::mouvementEspeces(Caisse::TILES[$k]['type_op'], Caisse::TILES[$k]['reglement'])));
         }
+        // Écran simplifié de la tête de pont : les opérations rares (banque, autre TDP, entrées / sorties de caisse)
+        // sont dans l'onglet « Banques » ; l'onglet Saisie ne garde que les opérations courantes avec les PDV.
+        $interfaceSimple = ($tdp?->saisieSimple() || $user->isCommercial()) && !$editing;
+        $ongletBanque = false;
+        if ($interfaceSimple && $user->canManage()) {
+            $ongletBanque = $request->query('onglet') === 'banque';
+            $tuiles = array_values(array_filter($tuiles, fn ($k) => in_array($k, Caisse::TUILES_BANQUE, true) === $ongletBanque));
+        }
         if (!in_array($prefill['tile'], $tuiles, true)) {
             $origine = $editing ? Caisse::tileKey($editing->type_op, $editing->reglement) : null;
             if ($origine && $prefill['tile'] === $origine) {
@@ -103,7 +111,8 @@ class SaisieController extends Controller
             'tuiles' => $tuiles,
             // Interface simplifiée choisie par la tête de pont ; une modification garde l'interface complète
             // (motif, heure, référence…)
-            'interfaceSimple' => ($tdp?->saisieSimple() || $user->isCommercial()) && !$editing,
+            'interfaceSimple' => $interfaceSimple,
+            'ongletBanque' => $ongletBanque,
             'portefeuille' => $portefeuille,
             'otherTdps' => $otherTdps,
             'clientData' => [

@@ -19,17 +19,9 @@
   var confirmDlg = document.getElementById('confirmValModal');
   var aConfirmer = null;
   function modeCaisse() { return root.classList.contains('mode-caisse'); }
-  function setModeCaisse(on) {
-    root.classList.toggle('mode-caisse', on);
-    try { localStorage.setItem('modeCaisse', on ? '1' : '0'); } catch (e) { /* stockage indisponible */ }
-    setStatus(on ? 'Actualisation auto · 5 s' : 'Actualisation auto · 15 s');
-    if (on && root.requestFullscreen && !document.fullscreenElement) root.requestFullscreen().catch(function () {});
-    if (!on && document.fullscreenElement && document.exitFullscreen) document.exitFullscreen().catch(function () {});
-  }
-  try { if (localStorage.getItem('modeCaisse') === '1') root.classList.add('mode-caisse'); } catch (e) { /* idem */ }
-  document.addEventListener('click', function (e) {
-    if (e.target.closest('[data-mode-caisse]')) setModeCaisse(true);
-    else if (e.target.closest('[data-mode-caisse-off]')) setModeCaisse(false);
+  // Entrée / sortie du mode caisse : mode-caisse.js (partagé avec la page Saisie)
+  document.addEventListener('modecaisse', function (e) {
+    setStatus(e.detail ? 'Actualisation auto · 5 s' : 'Actualisation auto · 15 s');
   });
 
   function ouvrirConfirmation(form, btn) {
@@ -114,6 +106,7 @@
     var list = live.querySelector('.vcards');
     if (!list) return;
     var count = parseInt(list.dataset.pendingCount || '0', 10) || 0;
+    if (window.CaisseMode) window.CaisseMode.afficher(count);
     document.title = (count > 0 ? '(' + count + ') ' : '') + baseTitle;
     var ids = (list.dataset.pendingIds || '').split(',').filter(Boolean);
     var now = Date.now();

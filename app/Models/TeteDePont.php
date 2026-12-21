@@ -9,7 +9,7 @@ class TeteDePont extends Model
 {
     protected $table = 'tetes_de_pont';
 
-    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif', 'ticket_auto', 'ticket_pied', 'ticket_largeur', 'ticket_tiroir', 'ticket_copies', 'saisie_interface', 'ticket_mise_en_page'];
+    protected $fillable = ['code', 'nom', 'numero', 'sheet_name', 'actif', 'ticket_auto', 'ticket_pied', 'ticket_largeur', 'ticket_tiroir', 'ticket_copies', 'saisie_interface', 'ticket_mise_en_page', 'types_pdv'];
 
     /**
      * Mise en page du ticket de caisse (Paramètres › Ticket de caisse) et valeurs par défaut.
@@ -55,6 +55,18 @@ class TeteDePont extends Model
         'simple'   => 'Interface simplifiée',
     ];
 
+    /** Types de PDV (clés de Caisse::TYPES_PDV) dont la tête de pont reçoit les opérations. Jamais vide : tous par défaut. */
+    public function typesPdv(): array
+    {
+        $types = array_values(array_intersect(array_keys(\App\Support\Caisse::TYPES_PDV), (array) ($this->types_pdv ?? [])));
+        return $types ?: array_keys(\App\Support\Caisse::TYPES_PDV);
+    }
+
+    public function accepteTypePdv(?string $type): bool
+    {
+        return $type === null || in_array($type, $this->typesPdv(), true);
+    }
+
     public function saisieSimple(): bool
     {
         return $this->saisie_interface === 'simple';
@@ -62,7 +74,7 @@ class TeteDePont extends Model
 
     protected function casts(): array
     {
-        return ['actif' => 'boolean', 'ticket_auto' => 'boolean', 'ticket_tiroir' => 'boolean', 'ticket_largeur' => 'integer', 'ticket_copies' => 'integer', 'ticket_mise_en_page' => 'array'];
+        return ['actif' => 'boolean', 'ticket_auto' => 'boolean', 'ticket_tiroir' => 'boolean', 'ticket_largeur' => 'integer', 'ticket_copies' => 'integer', 'ticket_mise_en_page' => 'array', 'types_pdv' => 'array'];
     }
 
     public function sessions(): HasMany

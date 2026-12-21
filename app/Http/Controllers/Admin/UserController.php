@@ -57,9 +57,43 @@ class UserController extends Controller
         return $out;
     }
 
+    /**
+     * Compte tête de pont : types de PDV (RNS, RS, kiosque) dont sa tête de pont reçoit les opérations.
+     * Enregistré sur la tête de pont : la règle vaut pour tous ses comptes (agents et commerciaux compris).
+     */
+    private function typesPdv(Request $request, array $data): ?array
+    {
+        if ($data['role'] !== 'tete_de_pont' || !$request->boolean('types_pdv_present')) {
+            return null;
+        }
+        $types = array_values(array_intersect(array_keys(Caisse::TYPES_PDV), (array) $request->input('types_pdv', [])));
+        if (!$types) {
+            throw new CaisseException('Cochez au moins un type de PDV (RNS, RS ou Kiosque) que la tête de pont reçoit.');
+        }
+        return $types;
+    }
+
+    private function enregistrerTypesPdv(?array $types, User $u, Request $request): void
+    {
+        $tdp = $types !== null ? $u->teteDePont : null;
+        if (!$tdp) {
+            return;
+        }
+        $avant = $tdp->typesPdv();
+        // Tous cochés : null (les nouveaux types éventuels seront acceptés aussi)
+        $tdp->update(['types_pdv' => count($types) === count(Caisse::TYPES_PDV) ? null : $types]);
+        if ($avant !== $tdp->typesPdv()) {
+            AuditLog::record($request->user(), 'tdp.types_pdv', 'tete_de_pont', $tdp->id, "Types de PDV reçus par {$tdp->label()} : "
+                . implode(', ', array_map(fn ($t) => Caisse::TYPES_PDV[$t], $tdp->typesPdv())), [], $tdp->id);
+        }
+    }
+
     public function store(Request $request)
     {
-        $u = User::create($this->validated($request));
+        $data = $this->validated($request);
+        $types = $this->typesPdv($request, $data);
+        $u = User::create($data);
+        $this->enregistrerTypesPdv($types, $u, $request);
         AuditLog::record($request->user(), 'user.create', 'user', $u->id, "Création utilisateur « {$u->username} » ({$u->nom} · {$u->roleLabel()})", [], $u->tete_de_pont_id);
         return redirect()->route('admin.users')->with('success', "Compte « {$u->username} » créé.");
     }
@@ -67,10 +101,12 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         $data = $this->validated($request, $user);
+        $types = $this->typesPdv($request, $data);
         if ($user->id === $request->user()->id && (!$data['actif'] || $data['role'] !== 'admin')) {
             throw new CaisseException('Vous ne pouvez pas désactiver votre propre compte ni retirer votre rôle administrateur.');
         }
         $user->update($data);
+        $this->enregistrerTypesPdv($types, $user->fresh('teteDePont'), $request);
         if (!$user->actif || isset($data['password'])) {
             // Déconnecte les sessions ouvertes de ce compte
             DB::table('sessions')->where('user_id', $user->id)->delete();

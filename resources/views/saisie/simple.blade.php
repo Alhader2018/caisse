@@ -48,6 +48,7 @@
               data-eleve="{{ \App\Support\Caisse::montantEleve() }}">
             @csrf
             <input type="hidden" name="cle_envoi" value="{{ \Illuminate\Support\Str::uuid() }}">
+            @if ($ongletBanque ?? false)<input type="hidden" name="onglet" value="banque">@endif
             @if (request()->boolean('embed'))<input type="hidden" name="embed" value="1">@endif
             <input type="hidden" name="sms_id" id="smsIdInput" value="{{ ctype_digit((string) request('sms')) ? request('sms') : '' }}">
             <input type="hidden" name="montant_confirme" id="smMontantConfirme" value="">
@@ -67,6 +68,41 @@
             @endif
 
             <fieldset @disabled($locked)>
+                {{-- Type d'opération : un gros bouton par type autorisé, au-dessus du téléphone --}}
+                <div class="sm-champ">
+                    <div class="sm-label-ligne">
+                        <span class="sm-label">{{ ($ongletBanque ?? false) ? 'Banques, autre tête de pont, entrées et sorties de caisse' : "Type d'opération" }}</span>
+                        {{-- Hors mode caisse (pas d'onglets en haut) : lien entre opérations courantes et opérations rares --}}
+                        @if ($user->canManage())
+                            @if ($ongletBanque ?? false)
+                                <a class="sm-lien-onglet" href="{{ route('saisie') }}">← Opérations PDV</a>
+                            @else
+                                <a class="sm-lien-onglet" href="{{ route('saisie', ['onglet' => 'banque']) }}">🏦 Banques, entrées / sorties →</a>
+                            @endif
+                        @endif
+                    </div>
+                    <input type="hidden" id="smType" name="tile" value="{{ $sel }}">
+                    <div class="sm-types" role="radiogroup" aria-label="Type d'opération" style="--sm-cols:{{ max(2, min(5, (int) ceil(count($tuiles) / 2))) }}">
+                        @foreach ($tuiles as $cle)
+                            @php
+                                $t = $tiles[$cle];
+                                $ic = \App\Support\Caisse::TILE_ICONES[$cle] ?? null;
+                            @endphp
+                            <button type="button" role="radio" class="sm-type sm-type-{{ $t['accent'] }} {{ $cle === $sel ? 'active' : '' }}"
+                                    aria-checked="{{ $cle === $sel ? 'true' : 'false' }}" data-tile="{{ $cle }}">
+                                @if ($ic)<span class="sm-type-icone" aria-hidden="true">{{ $ic['icone'] }}</span>@endif
+                                <span class="sm-type-titre">{{ $t['title'] }}</span>
+                                @if ($t['subtitle'] !== '')<small>{{ $t['subtitle'] }}</small>@endif
+                                @if ($ic)
+                                    <span class="sm-sens sm-sens-{{ $ic['fleche'] }}">
+                                        {{ $ic['sens'][0] }} <b aria-label="vers">➜</b> {{ $ic['sens'][1] }}@if ($ic['sens'][2] !== '')<i>· {{ $ic['sens'][2] }}</i>@endif
+                                    </span>
+                                @endif
+                            </button>
+                        @endforeach
+                    </div>
+                </div>
+
                 <div class="sm-grille">
                 <div class="sm-champ" id="smTelWrap">
                     <label for="smTel">Téléphone</label>
@@ -82,15 +118,6 @@
                     @endif
                 </div>
 
-                <div class="sm-champ">
-                    <label for="smType">Type d'opération</label>
-                    <select id="smType" name="tile" required>
-                        @foreach ($tuiles as $cle)
-                            @php $t = $tiles[$cle]; @endphp
-                            <option value="{{ $cle }}" @selected($cle === $sel)>{{ $t['title'] }}@if ($t['subtitle'] !== '') — {{ $t['subtitle'] }}@endif</option>
-                        @endforeach
-                    </select>
-                </div>
 
                 <div class="sm-champ">
                     <label for="smMontant">Montant (F)</label>
@@ -165,7 +192,29 @@
     /* Téléphone | Type d'opération | Montant côte à côte ; empilés sur téléphone */
     .sm-grille { display:flex; flex-wrap:wrap; gap:14px; align-items:flex-start; }
     .sm-grille > .sm-champ { flex:1 1 220px; }
-    .sm-grille > .sm-champ:nth-child(2) { flex-grow:1.3; }
+    .sm-label { font-weight:700; font-size:16px; }
+    .sm-label-ligne { display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; }
+    .sm-lien-onglet { font-weight:700; font-size:14px; padding:6px 12px; border:2px solid var(--border-strong); border-radius:999px; text-decoration:none; color:var(--text); }
+    html.mode-caisse .sm-lien-onglet { display:none; }    /* Deux lignes de boutons : colonnes = moitié du nombre de types (3 colonnes sur téléphone) */
+    .sm-types { display:grid; grid-template-columns:repeat(var(--sm-cols, 5), minmax(0, 1fr)); gap:8px; }
+    .sm-type { min-height:0; padding:6px 4px; border:2px solid var(--border-strong); border-radius:10px; background:var(--surface); color:var(--text);
+               font:inherit; font-size:15px; font-weight:800; cursor:pointer; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:1px; line-height:1.1; text-align:center; }
+    .sm-type small { font-size:11px; font-weight:600; color:var(--text-muted); }
+    .sm-type-icone { font-size:20px; line-height:1; }
+    /* Sens du mouvement : orange quand l'UV / les espèces sortent de la caisse, bleu quand ils reviennent */
+    .sm-sens { margin-top:2px; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:700; max-width:100%; }
+    .sm-sens b { font-size:11.5px; }
+    .sm-sens i { font-style:normal; font-weight:600; margin-left:2px; }
+    .sm-sens-sort { background:#fff1e6; color:#b45309; }
+    .sm-sens-entre { background:#e8f0fe; color:#1a56db; }
+    .sm-type.active .sm-sens { background:rgba(255,255,255,.22); color:#fff; }
+    .sm-type-green { border-color:#1a7f37; }
+    .sm-type-red { border-color:#c62828; }
+    .sm-type.active { background:#000; border-color:#000; color:#fff; box-shadow:0 0 0 3px var(--primary, #ff7900); }
+    .sm-type-green.active { background:#1a7f37; border-color:#1a7f37; }
+    .sm-type-red.active { background:#c62828; border-color:#c62828; }
+    .sm-type.active small { color:#fff; }
+    @media (max-width: 640px) { .sm-types { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; } .sm-type { font-size:14px; } }
     .sm-soldes { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
     .sm-solde { border:2px solid var(--border); border-radius:8px; padding:10px 14px; display:flex; flex-direction:column; gap:2px; background:var(--surface); }
     .sm-solde span { font-size:13px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.04em; }
@@ -187,7 +236,7 @@
     .sm-champ { display:flex; flex-direction:column; gap:6px; min-width:0; }
     .sm-champ.hidden { display:none; }
     .sm-champ label { font-weight:700; font-size:16px; }
-    .sm-champ input, .sm-champ select { height:58px; font-size:24px; font-weight:700; padding:0 14px; border:2px solid var(--border-strong); border-radius:8px; background:var(--surface); color:var(--text); width:100%; box-sizing:border-box; font-family:inherit; }
+    .sm-champ input:not([type=hidden]), .sm-champ select { height:58px; font-size:24px; font-weight:700; padding:0 14px; border:2px solid var(--border-strong); border-radius:8px; background:var(--surface); color:var(--text); width:100%; box-sizing:border-box; font-family:inherit; }
     .sm-champ select { font-size:20px; }
     .sm-champ input:focus, .sm-champ select:focus { outline:3px solid var(--primary); outline-offset:1px; }
     .sm-info { font-size:14px; min-height:18px; color:var(--text-muted); }
@@ -259,6 +308,19 @@
   });
   type.addEventListener('change', majTel);
   majTel();
+
+  // Boutons « Type d'opération »
+  form.querySelectorAll('.sm-type').forEach(function (b) {
+    b.addEventListener('click', function () {
+      type.value = b.dataset.tile;
+      form.querySelectorAll('.sm-type').forEach(function (x) {
+        x.classList.toggle('active', x === b);
+        x.setAttribute('aria-checked', x === b ? 'true' : 'false');
+      });
+      majTel();
+      if (!tel.disabled && !tel.value) tel.focus(); else montant.focus();
+    });
+  });
 
   // Puces « Mes PDV » et « Montants rapides » (écran commercial)
   form.addEventListener('click', function (e) {

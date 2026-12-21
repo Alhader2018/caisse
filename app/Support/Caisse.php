@@ -130,6 +130,37 @@ final class Caisse
             'impacts' => [['Caisse +', 'up'], ['Stock UV : inchangé', 'neutral']]],
     ];
 
+    /**
+     * Boutons de type d'opération (écran de saisie simplifié) : icône et sens du mouvement,
+     * pour reconnaître le bouton d'un coup d'œil (achat : l'UV part chez le PDV ; retour : l'UV revient).
+     * 'sens' : [d'où, vers où, précision] ; 'fleche' : 'sort' (part de la caisse) ou 'entre' (revient à la caisse).
+     */
+    /** Types de PDV du fichier de rattachement de l'opérateur (colonne TYPE). */
+    public const TYPES_PDV = ['rns' => 'RNS', 'rs' => 'RS', 'kiosque' => 'Kiosque'];
+
+    /** « RNS », « rs », « Kiosque »… → clé de TYPES_PDV, ou null si le type n'est pas reconnu. */
+    public static function typePdv(?string $brut): ?string
+    {
+        $cle = strtolower(trim((string) $brut));
+        return isset(self::TYPES_PDV[$cle]) ? $cle : null;
+    }
+
+    /** Opérations rares de la tête de pont (banque, autre TDP, entrées / sorties de caisse) : onglet « Banques ». */
+    public const TUILES_BANQUE = ['appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
+
+    public const TILE_ICONES = [
+        'achat_uv:especes'          => ['icone' => '🛒', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', '💵 payé']],
+        'achat_uv:credit'           => ['icone' => '🧾', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', 'dette +']],
+        'retour_uv:especes'         => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', '💵 rendu']],
+        'retour_uv:reglement_dette' => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'dette −']],
+        'annulation_uv:aucun'       => ['icone' => '♻️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'doublon']],
+        'reglement_especes:especes' => ['icone' => '💰', 'fleche' => 'entre', 'sens' => ['PDV', '💵', 'dette −']],
+        'appro_uv:banque'           => ['icone' => '📥', 'fleche' => 'entre', 'sens' => ['Opérateur', 'UV', '']],
+        'envoi_uv:banque'           => ['icone' => '📤', 'fleche' => 'sort',  'sens' => ['UV', 'Autre TDP', '']],
+        'depot_caisse:especes'      => ['icone' => '🏦', 'fleche' => 'sort',  'sens' => ['💵', 'Banque', '']],
+        'apport_caisse:especes'     => ['icone' => '💵', 'fleche' => 'entre', 'sens' => ['Banque', '💵', '']],
+    ];
+
     public const SHORT_LABELS = [
         'achat_uv' => 'Achat', 'retour_uv' => 'Retour', 'annulation_uv' => 'Retour doublon',
         'reglement_especes' => 'Dette encaissée', 'appro_uv' => "Réception d'UV", 'envoi_uv' => "Envoi d'UV",

@@ -76,6 +76,7 @@ Route::middleware(['auth', 'role'])->group(function () {
     // Tête de pont et admin : validation, sessions, rapprochement
     Route::middleware('role:admin,tete_de_pont')->group(function () {
         Route::get('/validation', [ValidationController::class, 'index'])->name('validation');
+        Route::get('/validation/compte.json', [ValidationController::class, 'compte'])->name('validation.compte');
         Route::post('/operations/{operation}/valider', [OperationController::class, 'validateOp'])->name('operations.validate');
         Route::post('/operations/{operation}/annuler', [OperationController::class, 'cancel'])->name('operations.cancel');
         Route::get('/operations/{operation}/ticket', [TicketController::class, 'show'])->name('operations.ticket');

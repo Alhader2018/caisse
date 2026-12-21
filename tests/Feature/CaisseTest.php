@@ -570,9 +570,9 @@ class CaisseTest extends TestCase
         $this->agent->refresh();
         $page = $this->actingAs($this->agent)->get(route('saisie'))->assertOk();
         $page->assertSee('id="simpleForm"', false)->assertDontSee('id="opForm"', false)
-            ->assertSee('<option value="achat_uv:especes"', false)->assertSee('<option value="depot_caisse:especes"', false)
-            ->assertDontSee('<option value="achat_uv:credit"', false)->assertSee('Valider');
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('<option value="achat_uv:credit"', false);
+            ->assertSee('data-tile="achat_uv:especes"', false)->assertSee('data-tile="depot_caisse:especes"', false)
+            ->assertDontSee('data-tile="achat_uv:credit"', false)->assertSee('Valider');
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="achat_uv:credit"', false);
 
         // Envoi depuis l'interface simplifiée : en attente chez la tête de pont
         $this->op($this->agent, 'achat_uv:especes', 50000)->assertSessionHasNoErrors();

@@ -68,9 +68,12 @@ async function importerLignes(rows) {
   let colNum = first.findIndex((c) => c.includes('pdv') || c.includes('num'));
   let colResp = first.findIndex((c) => c.includes('resp') || c.includes('nom') || c.includes('gerant'));
   let colTel = first.findIndex((c) => c.includes('tel') || c.includes('phone') || c.includes('contact'));
+  // Fichier de rattachement de l'opérateur : colonne TYPE (RNS, RS, kiosque)
+  const colType = hasHeader ? first.findIndex((c) => c.trim() === 'type' || c.trim() === 'type pdv') : -1;
   if (colNum < 0) colNum = 0;
-  if (colResp < 0) colResp = 1;
-  if (colTel < 0) colTel = 2;
+  // Avec une ligne d'en-tête, une colonne absente reste vide (pas la 2e / 3e colonne du fichier, ex. REGION)
+  if (colResp < 0 && !hasHeader) colResp = 1;
+  if (colTel < 0 && !hasHeader) colTel = 2;
 
   const items = [];
   let skipped = 0;
@@ -79,7 +82,12 @@ async function importerLignes(rows) {
     const d = String(r[colNum] || '').replace(/\D/g, '');
     if (!d) continue;
     if (d.length !== 8) { skipped++; continue; }
-    items.push({ numero: d, responsable: String(r[colResp] || '').trim(), telephone: String(r[colTel] || '').trim() });
+    items.push({
+      numero: d,
+      responsable: colResp >= 0 ? String(r[colResp] || '').trim() : '',
+      telephone: colTel >= 0 ? String(r[colTel] || '').trim() : '',
+      type: colType >= 0 ? String(r[colType] || '').trim() : '',
+    });
   }
   if (items.length === 0) throw new Error('Aucun numéro PDV valide (8 chiffres) trouvé.');
 

@@ -23,7 +23,7 @@
             <span id="pdvImportResult" class="hint" style="margin:0" role="status"></span>
         </div>
         <p class="hint" style="margin:6px 0 0">
-            Ici : fichier <strong>une ligne par PDV</strong> (numéro, responsable, téléphone).
+            Ici : fichier <strong>une ligne par PDV</strong> (numéro, responsable, téléphone ; colonne <strong>TYPE</strong> RNS / RS / kiosque du fichier de rattachement).
             Fichier <strong>une colonne par commercial</strong> (nom et numéro du commercial en 1<sup>re</sup> ligne, ses PDV en dessous) :
             <a href="{{ route('admin.portefeuilles') }}">Portefeuilles › Mise à jour portefeuille</a> — annuaire et commerciaux mis à jour ensemble, après un aperçu.
             Les numéros de l'annuaire déterminent aussi les SMS affichés dans « SMS reçus ».
@@ -35,11 +35,12 @@
     </form>
     <div class="table-wrap">
         <table>
-            <thead><tr><th>PDV</th><th>Responsable</th><th>Téléphone</th><th>Commercial</th><th></th></tr></thead>
+            <thead><tr><th>PDV</th><th>Type</th><th>Responsable</th><th>Téléphone</th><th>Commercial</th><th></th></tr></thead>
             <tbody>
             @forelse ($pdvs as $p)
                 <tr>
                     <td><strong>{{ fpdv($p->numero) }}</strong>@if ($p->notes)<span class="cell-sub">{{ $p->notes }}</span>@endif</td>
+                    <td>{{ \App\Support\Caisse::TYPES_PDV[$p->type] ?? '—' }}</td>
                     <td>{{ $p->responsable ?: '—' }}</td>
                     <td>{{ $p->telephone ?: '—' }}</td>
                     <td>

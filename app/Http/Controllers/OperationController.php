@@ -54,7 +54,12 @@ class OperationController extends Controller
     /** Saisie ouverte dans une fenêtre (bouton « Saisir » de la page SMS reçus) : on y reste après l'enregistrement. */
     private function paramsSaisie(Request $request): array
     {
-        return $request->boolean('embed') ? ['embed' => 1] : [];
+        $params = $request->boolean('embed') ? ['embed' => 1] : [];
+        // Saisie faite depuis l'onglet « Banques » : on y revient
+        if ($request->input('onglet') === 'banque') {
+            $params['onglet'] = 'banque';
+        }
+        return $params;
     }
 
     private function payload(Request $request): array
