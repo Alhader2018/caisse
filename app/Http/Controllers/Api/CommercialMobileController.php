@@ -26,7 +26,11 @@ use Illuminate\Support\Facades\Validator;
  *  POST /api/commercial/activation/confirmer  {telephone, code, pin, appareil?} → {jeton, session, commercial, …} (PIN choisi)
  *  POST /api/commercial/connexion   Bearer <jeton du téléphone>, {pin}  → {session, commercial, tete_de_pont, portefeuille}
  *  GET  /api/commercial/moi         Bearer <session>                     → même profil (portefeuille à jour)
- *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?}
+ *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?, sms_puce?}
+ *                                   sms_puce = l'application peut envoyer le SMS par la puce du commercial ; si la tête de pont
+ *                                   l'accepte, la réponse contient sms: {numero, texte} et le téléphone envoie le SMS lui-même
+ *  POST /api/commercial/demandes/sms Bearer <session>, {client_id, envoye, erreur?} → résultat de l'envoi par la puce
+ *                                   (échec = la caisse envoie aussitôt par Orange ; sans nouvelles après 90 s, aussi)
  *  GET  /api/commercial/demandes    Bearer <session>, ?date=AAAA-MM-JJ   → demandes du commercial ce jour-là (statuts à jour)
  *  GET  /api/commercial/reporting   Bearer <session>, ?du=&au=           → totaux de la période et contrôle avec le relevé Orange
  *  GET  /api/commercial/version     aucune                               → dernière version publiée de l'application (mise à jour)
@@ -272,6 +276,7 @@ class CommercialMobileController extends Controller
             'client_id' => ['required', 'string', 'max:64', 'regex:/^[A-Za-z0-9-]+$/'],
             'cree_le' => ['nullable', 'date'],
             'petit_montant_confirme' => ['nullable', 'boolean'],
+            'sms_puce' => ['nullable', 'boolean'],
         ], [
             'type.*' => 'Choisissez « Envoi UV », « Retour » ou « Versement ».',
             'pdv_numero.*' => 'Numéro du PDV invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9.',
@@ -297,7 +302,7 @@ class CommercialMobileController extends Controller
         // Un renvoi (réseau coupé avant la réponse) ne crée pas de deuxième demande
         $existante = Demande::where('commercial_id', $acces->commercial_id)->where('client_id', $d['client_id'])->first();
         if ($existante) {
-            return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()], 200);
+            return $this->doublon($existante);
         }
 
         // Heure de saisie sur le téléphone (demande gardée hors connexion), bornée : ni future, ni de plus de 3 jours
@@ -329,7 +334,7 @@ class CommercialMobileController extends Controller
         } catch (UniqueConstraintViolationException) {
             $existante = Demande::where('commercial_id', $acces->commercial_id)->where('client_id', $d['client_id'])->first();
             if ($existante) {
-                return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()], 200);
+                return $this->doublon($existante);
             }
             return $this->erreur('Envoi simultané : réessayez.', 409);
         }
@@ -339,15 +344,66 @@ class CommercialMobileController extends Controller
             "Demande {$demande->reference} de {$c?->nom} (application mobile) : " . Demande::TYPES[$demande->type] . ' de ' . number_format($demande->montant, 0, ',', ' ') . ' F' . ($demande->pdv_numero !== '' ? " pour le PDV {$demande->pdv_numero}" : ''),
             ['acces_mobile_id' => $acces->id], $acces->tete_de_pont_id);
 
-        // SMS à la tête de pont après la réponse : le commercial n'attend pas l'API Orange
-        $id = $demande->id;
+        // SMS à la tête de pont : par la puce du commercial si l'application le peut et que la tête de pont l'accepte,
+        // sinon par Orange après la réponse (le commercial n'attend pas l'API Orange)
+        $smsPuce = !empty($d['sms_puce']) ? $sms->confierALaPuce($demande) : null;
+        if ($smsPuce === null) {
+            $this->orangeApresReponse($demande->id);
+        }
+
+        return response()->json(['ok' => true, 'doublon' => false, 'demande' => $demande->pourApi()] + ($smsPuce ? ['sms' => $smsPuce] : []), 201);
+    }
+
+    /**
+     * Résultat de l'envoi du SMS par la puce du commercial. Échec → Orange prend le relais aussitôt.
+     * Arrivé après le relais d'Orange (plus de 90 s sans nouvelles), le résultat est sans effet.
+     */
+    public function smsPuce(Request $request, DemandeSmsService $sms): JsonResponse
+    {
+        $acces = $this->session($request);
+        if (!$acces) {
+            return $this->sessionExpiree();
+        }
+        $v = Validator::make($request->all(), [
+            'client_id' => ['required', 'string', 'max:64'],
+            'envoye' => ['required', 'boolean'],
+            'erreur' => ['nullable', 'string', 'max:200'],
+        ]);
+        if ($v->fails()) {
+            return response()->json(['ok' => false, 'error' => $v->errors()->first()], 422);
+        }
+        $demande = Demande::where('commercial_id', $acces->commercial_id)->where('client_id', $request->input('client_id'))->first();
+        if (!$demande) {
+            return $this->erreur('Demande introuvable.', 404);
+        }
+        $relais = $sms->retourPuce($demande, $request->boolean('envoye'), self::nettoyer((string) $request->input('erreur', '')));
+        if ($relais) {
+            $this->orangeApresReponse($demande->id);
+        }
+        return response()->json(['ok' => true, 'demande' => $demande->fresh()->pourApi()]);
+    }
+
+    /** Demande déjà reçue (renvoi après une coupure) : si son SMS attend toujours la puce, le téléphone peut l'envoyer. */
+    private function doublon(Demande $existante): JsonResponse
+    {
+        $extra = [];
+        if ($existante->sms_statut === 'puce') {
+            $existante->loadMissing('teteDePont', 'commercial');
+            $numero = $existante->teteDePont ? self::numero8(DemandeSmsService::numeroPour($existante->teteDePont)) : '';
+            if (preg_match('/^[5-9]\d{7}$/', $numero)) {
+                $extra['sms'] = ['numero' => $numero, 'texte' => $existante->texteSms()];
+            }
+        }
+        return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()] + $extra, 200);
+    }
+
+    private function orangeApresReponse(int $id): void
+    {
         dispatch(function () use ($id) {
             if ($dem = Demande::with('teteDePont', 'commercial')->find($id)) {
                 app(DemandeSmsService::class)->envoyer($dem);
             }
         })->afterResponse();
-
-        return response()->json(['ok' => true, 'doublon' => false, 'demande' => $demande->pourApi()], 201);
     }
 
     // ------------------------------------------------------------------
@@ -363,6 +419,9 @@ class CommercialMobileController extends Controller
             'tete_de_pont' => ['nom' => $acces->teteDePont?->nom, 'numero' => $acces->teteDePont?->numero],
             'portefeuille' => $portefeuille,
             'petit_montant_max' => Caisse::PETIT_MONTANT_MAX,
+            // La tête de pont veut que le SMS des demandes parte de la puce du commercial (l'application demande l'autorisation)
+            'sms_puce' => $acces->teteDePont
+                && DemandeSmsService::actifPour($acces->teteDePont) && DemandeSmsService::canalPour($acces->teteDePont) === 'puce',
         ];
     }
 

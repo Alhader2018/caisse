@@ -27,7 +27,7 @@
                 et son <strong>numéro privé</strong>, qui reçoit le code par SMS et sert à la connexion.</li>
             <li>À la première ouverture, le commercial tape son numéro privé, reçoit un <strong>code d'activation par SMS</strong> et choisit lui-même son <strong>code PIN</strong> à 4 chiffres.
                 Ensuite, seul le code PIN est demandé. Après 3 codes faux, l'application se bloque : revenez ici et cliquez sur « Réinitialiser » (de même pour un PIN oublié ou un nouveau téléphone).</li>
-            <li>Ses demandes d'achat UV et de retrait arrivent dans l'onglet <a href="{{ route('demandes') }}">Demandes</a>@if ($smsDemandesActif), et un SMS est envoyé au {{ fpdv($smsDemandesNumero ?: $tdp->numero) }}@else ; aucun SMS n'est envoyé (réglage ci-dessous)@endif (API Orange SMS{{ $smsPret ? '' : ' : non configurée ou coupée, aucun SMS ne part' }}@if (!$smsPret && auth()->user()->isAdmin()) — <a href="{{ route('admin.sms-orange') }}">Paramètres › SMS Orange</a>@endif).</li>
+            <li>Ses demandes d'achat UV et de retrait arrivent dans l'onglet <a href="{{ route('demandes') }}">Demandes</a>@if ($smsDemandesActif), et un SMS est envoyé au {{ fpdv($smsDemandesNumero ?: $tdp->numero) }}@else ; aucun SMS n'est envoyé (réglage ci-dessous)@endif ({{ $smsDemandesActif && $smsDemandesCanal === 'puce' ? 'puce du commercial, ' : '' }}API Orange SMS{{ $smsPret ? '' : ' : non configurée ou coupée' }}@if (!$smsPret && auth()->user()->isAdmin()) — <a href="{{ route('admin.sms-orange') }}">Paramètres › SMS Orange</a>@endif).</li>
         </ol>
         @if ($apkUrl)
             <div class="am-apk">
@@ -47,9 +47,17 @@
                 @csrf @method('PUT')
                 <label style="flex-direction:row;align-items:center;gap:6px"><input type="hidden" name="sms_actif" value="0"><input type="checkbox" name="sms_actif" value="1" @checked(old('sms_actif', $smsDemandesActif ? '1' : '0') === '1')> Recevoir un SMS à chaque demande</label>
                 <label>Numéro qui reçoit les SMS<input name="sms_numero" value="{{ old('sms_numero', $smsDemandesNumero) }}" inputmode="tel" maxlength="20" placeholder="{{ $tdp->numero ? fpdv($tdp->numero) : '76 12 34 56' }}" style="width:170px" autocomplete="off"></label>
+                <label>Envoyé par<select name="sms_canal">
+                    @foreach (\App\Services\DemandeSmsService::CANAUX as $cle => $libelle)
+                        <option value="{{ $cle }}" @selected(old('sms_canal', $smsDemandesCanal) === $cle)>{{ $libelle }}</option>
+                    @endforeach
+                </select></label>
                 <button type="submit" class="btn">Enregistrer</button>
             </form>
             <p class="hint" style="margin:6px 0 0">Laissez le numéro vide pour utiliser celui de la tête de pont{{ $tdp->numero ? ' (' . fpdv($tdp->numero) . ')' : '' }}. Le SMS indique le type (achat UV ou retrait), le PDV, le montant et le commercial.</p>
+            <p class="hint" style="margin:6px 0 0"><strong>Puce du commercial</strong> : l'application SYDRACI (version 1.6.0 et plus) envoie le SMS depuis la puce CI du téléphone, sans frais d'API ; la tête de pont le reçoit du numéro du commercial.
+                Si l'envoi échoue, ou sans nouvelles du téléphone après {{ \App\Services\DemandeSmsService::PUCE_SECONDES }} secondes, la caisse l'envoie par l'API Orange. Les anciennes versions de l'application passent toujours par Orange.
+                Servez toujours d'après l'onglet Demandes, jamais d'après le SMS seul.</p>
         </div>
         <div class="am-blocs">
             <div class="am-bloc">

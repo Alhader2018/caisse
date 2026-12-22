@@ -35,6 +35,23 @@ Bouton **☰** en haut de l'accueil :
   La première fois, Android demande d'autoriser SYDRACI à installer des applications. Un bandeau sur l'accueil
   signale une nouvelle version. Les demandes en file et le code PIN sont conservés.
 
+## SMS par la puce du commercial (version 1.6)
+
+Le SMS de chaque demande peut partir **de la puce CI du téléphone** au lieu de l'API Orange (sans frais d'API).
+Choix de la tête de pont : *Paramètres › App commerciaux › Envoyé par* (puce du commercial par défaut, ou API Orange).
+
+1. À l'accueil, une seule fois, l'application propose d'autoriser l'envoi de SMS (`SEND_SMS`, et `READ_PHONE_STATE`
+   pour lister les puces). Téléphone à deux puces : le commercial choisit sa puce CI (choisie seule si son numéro est lisible).
+   Sinon, ou plus tard : *Paramètres › SMS des demandes*.
+2. La demande part avec `sms_puce: true` ; la caisse répond avec `sms: {numero, texte}` (numéro de la tête de pont) ;
+   le téléphone envoie le SMS (`SmsPuce`), Android donne le résultat (`SmsEnvoiReceiver`), l'application le transmet
+   à la caisse (`POST /demandes/sms`). L'écran *Envoyée* affiche « SMS en cours d'envoi… » puis le résultat.
+3. **Échec** (crédit, réseau, autorisation retirée) : la caisse envoie aussitôt par Orange. **Sans nouvelles du téléphone
+   après 90 s**, la caisse envoie aussi par Orange (`demandes:renvoyer-sms`, toutes les minutes).
+4. Le texte est sans accents (un SMS de 160 caractères, pas 70). Le SMS n'est envoyé qu'au numéro renvoyé par la caisse.
+
+Les anciennes versions (sans `sms_puce`) et le code d'activation passent toujours par Orange.
+
 ## Répertoire du commercial
 
 La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Contacts »
@@ -61,7 +78,8 @@ partent avec la demande. Seuls les numéros maliens valides sont proposés (`+22
 | POST | `/api/commercial/connexion` | `Bearer <jeton du téléphone>` + `{pin, appareil}` | ouvre la session, rend le profil et le portefeuille |
 | GET | `/api/commercial/moi` | `Bearer <session>` | profil à jour |
 | GET | `/api/commercial/demandes?date=AAAA-MM-JJ` | `Bearer <session>` | demandes du commercial ce jour-là |
-| POST | `/api/commercial/demandes` | `Bearer <session>` | `{type: achat\|retrait, pdv_numero, nom_contact, montant, client_id, cree_le, petit_montant_confirme}` |
+| POST | `/api/commercial/demandes` | `Bearer <session>` | `{type: achat\|retrait\|versement, pdv_numero, nom_contact, montant, client_id, cree_le, petit_montant_confirme, sms_puce}` ; avec `sms_puce` accepté, la réponse contient `sms: {numero, texte}` |
+| POST | `/api/commercial/demandes/sms` | `Bearer <session>` | `{client_id, envoye, erreur}` : résultat de l'envoi par la puce (échec → Orange aussitôt) |
 | POST | `/api/commercial/deconnexion` | `Bearer <session>` | ferme la session |
 | GET | `/api/commercial/reporting?du=&au=` | `Bearer <session>` | reporting Orange de la période (31 jours au plus ; défaut : du 1er du mois à aujourd'hui) |
 | GET | `/api/commercial/version` | aucune | dernière version publiée : `{version_code, version_name, notes, taille, sha256, url}` |

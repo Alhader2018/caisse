@@ -9,6 +9,12 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Menu « Mise à jour » : installe la nouvelle version téléchargée depuis la caisse (le commercial confirme) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- SMS de la demande envoyé à la tête de pont depuis la puce CI (le commercial autorise ; sinon la caisse passe par Orange) -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <!-- Liste des puces du téléphone (deux puces : choisir la puce CI) -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <!-- L'envoi de SMS n'est pas indispensable : l'application reste installable sur une tablette sans puce -->
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- HTTPS uniquement : le jeton et le code PIN ne circulent jamais en clair -->
     <application
@@ -33,5 +39,10 @@
             android:name=".EnvoiJobService"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Résultat de l'envoi d'un SMS par la puce (déclenché par Android via PendingIntent, non exporté) -->
+        <receiver
+            android:name=".SmsEnvoiReceiver"
+            android:exported="false" />
     </application>
 </manifest>

@@ -8,13 +8,21 @@ use App\Models\TeteDePont;
 use Throwable;
 
 /**
- * Envoie à la tête de pont le SMS d'une demande (API Orange SMS) et note le résultat sur la demande.
- * Appelé juste après la réponse à l'application (le commercial n'attend pas Orange),
- * puis toutes les 5 minutes par « demandes:renvoyer-sms » pour les SMS en échec (5 essais au plus, 24 h).
+ * SMS d'une demande à la tête de pont, envoyé par l'un de ces deux moyens :
+ *  - la puce du commercial (« puce ») : l'application SYDRACI reçoit le texte et le numéro dans la réponse
+ *    à la demande, envoie le SMS elle-même, puis signale « envoyé » ou « échec » (retourPuce) ;
+ *  - l'API Orange SMS (« orange ») : juste après la réponse à l'application (le commercial n'attend pas Orange).
+ * Orange prend le relais de la puce dès un échec signalé, ou après PUCE_SECONDES sans nouvelles du téléphone.
+ * « demandes:renvoyer-sms » (toutes les minutes) fait ce relais et renvoie les SMS en échec (5 essais au plus, 24 h).
  */
 class DemandeSmsService
 {
     public const ESSAIS_MAX = 5;
+
+    /** Attente des nouvelles du téléphone avant de passer par Orange. */
+    public const PUCE_SECONDES = 90;
+
+    public const CANAUX = ['puce' => 'Puce du commercial (Orange en secours)', 'orange' => 'API Orange SMS'];
 
     public function __construct(private OrangeSmsClient $client) {}
 
@@ -24,11 +32,11 @@ class DemandeSmsService
             return;
         }
         if (!OrangeSmsClient::estActif()) {
-            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'Envoi des SMS coupé dans Paramètres › SMS Orange.'])->save();
+            $this->noterEchecOrange($demande, 'desactive', 'Envoi des SMS coupé dans Paramètres › SMS Orange.');
             return;
         }
         if (!$this->client->estConfigure()) {
-            $demande->forceFill(['sms_statut' => 'desactive', 'sms_erreur' => 'API Orange SMS non configurée (Paramètres › SMS Orange).'])->save();
+            $this->noterEchecOrange($demande, 'desactive', 'API Orange SMS non configurée (Paramètres › SMS Orange).');
             return;
         }
         $tdp = $demande->teteDePont;
@@ -43,17 +51,70 @@ class DemandeSmsService
         }
         try {
             $this->client->send($numero, $demande->texteSms());
-            $demande->forceFill(['sms_statut' => 'envoye', 'sms_envoye_le' => now(), 'sms_erreur' => null, 'sms_essais' => $demande->sms_essais + 1])->save();
+            $demande->forceFill(['sms_statut' => 'envoye', 'sms_canal' => 'orange', 'sms_envoye_le' => now(), 'sms_erreur' => null, 'sms_essais' => $demande->sms_essais + 1])->save();
         } catch (Throwable $e) {
-            $demande->forceFill(['sms_statut' => 'echec', 'sms_erreur' => mb_substr($e->getMessage(), 0, 250), 'sms_essais' => $demande->sms_essais + 1])->save();
+            $this->noterEchecOrange($demande, 'echec', mb_substr($e->getMessage(), 0, 250));
+            $demande->forceFill(['sms_essais' => $demande->sms_essais + 1])->save();
             report($e);
         }
+    }
+
+    /**
+     * La demande vient d'une application qui sait envoyer le SMS par la puce du commercial :
+     * rend [numéro, texte] à lui confier (la demande passe en « puce »), ou null si le SMS doit partir par Orange.
+     */
+    public function confierALaPuce(Demande $demande): ?array
+    {
+        $tdp = $demande->teteDePont;
+        if (!$tdp || !self::actifPour($tdp) || self::canalPour($tdp) !== 'puce') {
+            return null;
+        }
+        $numero = self::numero8(self::numeroPour($tdp));
+        if (!preg_match('/^[5-9]\d{7}$/', $numero)) {
+            return null; // pas de numéro valable : Orange notera l'erreur
+        }
+        $demande->forceFill(['sms_statut' => 'puce', 'sms_erreur' => null])->save();
+        return ['numero' => $numero, 'texte' => $demande->texteSms()];
+    }
+
+    /**
+     * Nouvelles du téléphone après l'envoi par la puce. Rend true si Orange doit prendre le relais (échec).
+     * Sans effet si la demande n'attend plus la puce (Orange a déjà pris le relais après le délai).
+     */
+    public function retourPuce(Demande $demande, bool $envoye, string $erreur = ''): bool
+    {
+        if ($demande->sms_statut !== 'puce') {
+            return false;
+        }
+        if ($envoye) {
+            $demande->forceFill(['sms_statut' => 'envoye', 'sms_canal' => 'puce', 'sms_envoye_le' => now(), 'sms_erreur' => null])->save();
+            return false;
+        }
+        $demande->forceFill(['sms_statut' => 'echec', 'sms_erreur' => mb_substr('Puce du CI : ' . ($erreur !== '' ? $erreur : 'SMS non parti'), 0, 250)])->save();
+        return true;
+    }
+
+    /** Échec côté Orange : l'échec de la puce qui précède reste lisible dans l'erreur. */
+    private function noterEchecOrange(Demande $demande, string $statut, string $erreur): void
+    {
+        $avant = (string) $demande->sms_erreur;
+        if (str_starts_with($avant, 'Puce du CI') && !str_contains($avant, ' · ')) {
+            $erreur = $avant . ' · ' . $erreur;
+        }
+        $demande->forceFill(['sms_statut' => $statut, 'sms_erreur' => mb_substr($erreur, 0, 250)])->save();
     }
 
     /** La tête de pont veut-elle un SMS à chaque demande ? (oui par défaut) */
     public static function actifPour(TeteDePont $tdp): bool
     {
         return Parametre::lire('demandes_sms_actif_' . $tdp->id, '1') === '1';
+    }
+
+    /** Moyen d'envoi choisi par la tête de pont : « puce » (par défaut) ou « orange ». */
+    public static function canalPour(TeteDePont $tdp): string
+    {
+        $c = (string) Parametre::lire('demandes_sms_canal_' . $tdp->id, 'puce');
+        return isset(self::CANAUX[$c]) ? $c : 'puce';
     }
 
     /** Numéro qui reçoit les SMS des demandes : celui choisi par la tête de pont, sinon son propre numéro. */
@@ -68,17 +129,38 @@ class DemandeSmsService
         return (string) Parametre::lire('demandes_sms_numero_' . $tdp->id, '');
     }
 
-    /** SMS à renvoyer : en échec ou jamais partis, de moins de 24 h, moins de 5 essais. */
+    /** « +223 94 95 22 21 », « 0022394952221 » → « 94952221 ». */
+    private static function numero8(string $brut): string
+    {
+        $d = (string) preg_replace('/\D/', '', $brut);
+        if (str_starts_with($d, '00223')) {
+            $d = substr($d, 5);
+        } elseif (strlen($d) === 11 && str_starts_with($d, '223')) {
+            $d = substr($d, 3);
+        }
+        return $d;
+    }
+
+    /**
+     * SMS à envoyer par Orange : en échec ou jamais partis (de moins de 24 h, moins de 5 essais),
+     * et ceux confiés à la puce du commercial sans nouvelles du téléphone depuis PUCE_SECONDES.
+     */
     public function renvoyerEnAttente(): int
     {
         $n = 0;
         Demande::query()
-            ->whereIn('sms_statut', ['a_envoyer', 'echec'])
-            ->where('sms_essais', '<', self::ESSAIS_MAX)
             ->where('created_at', '>=', now()->subDay())
-            ->where('created_at', '<=', now()->subMinute()) // laisse le premier envoi se faire
+            ->where(fn ($q) => $q
+                ->where(fn ($a) => $a->whereIn('sms_statut', ['a_envoyer', 'echec'])
+                    ->where('sms_essais', '<', self::ESSAIS_MAX)
+                    ->where('created_at', '<=', now()->subMinute())) // laisse le premier envoi se faire
+                ->orWhere(fn ($p) => $p->where('sms_statut', 'puce')
+                    ->where('created_at', '<=', now()->subSeconds(self::PUCE_SECONDES))))
             ->orderBy('id')->limit(100)->get()
             ->each(function (Demande $d) use (&$n) {
+                if ($d->sms_statut === 'puce') {
+                    $d->sms_erreur = 'Puce du CI : pas de nouvelles du téléphone après ' . self::PUCE_SECONDES . ' s';
+                }
                 $this->envoyer($d);
                 $n++;
             });

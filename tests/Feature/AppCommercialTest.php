@@ -324,7 +324,7 @@ class AppCommercialTest extends TestCase
 
         // Autre numéro choisi par la tête de pont
         $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_numero' => '+223 66 12 34 56'])
-            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success', 'Un SMS sera envoyé au 66 12 34 56 à chaque demande.');
+            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success', 'Un SMS sera envoyé au 66 12 34 56 à chaque demande, par la puce du commercial (Orange en secours).');
         $this->demande($s, ['montant' => 200000])->assertCreated();
         $this->assertSame('66123456', end($this->smsCaptures)[0]);
         $this->assertDatabaseHas('audit_logs', ['action' => 'demandes.sms']);
@@ -346,6 +346,101 @@ class AppCommercialTest extends TestCase
         // Réglage propre à chaque tête de pont : T2 reçoit toujours ses SMS
         $this->assertTrue(DemandeSmsService::actifPour($this->t2));
         $this->assertSame('70000002', DemandeSmsService::numeroPour($this->t2));
+        $this->relacherSms();
+    }
+
+    public function test_sms_confie_a_la_puce_du_commercial_sans_appel_a_orange(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $s])->assertOk()->assertJsonPath('sms_puce', true);
+
+        $r = $this->demande($s, ['client_id' => 'p-1', 'nom_contact' => 'Aïcha Koné', 'sms_puce' => true])->assertCreated()
+            ->assertJsonPath('demande.sms_statut', 'puce')
+            ->assertJsonPath('sms.numero', '77989926');
+        // Sans accents : le SMS reste en 160 caractères
+        $this->assertSame("SYDRACI RETRAIT\nPDV 94952221 (Aicha Kone)\nMontant 1 500 000 F\nCI Badji 91968466\n09/12 10:15 Ref R0912-0001", $r->json('sms.texte'));
+        $this->assertSame([], $this->smsCaptures); // Orange n'est pas appelé
+
+        // Le téléphone signale l'envoi
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => true], ['Authorization' => 'Bearer ' . $s])
+            ->assertOk()->assertJsonPath('demande.sms_statut', 'envoye')->assertJsonPath('demande.sms_canal', 'puce');
+        $d = Demande::firstWhere('client_id', 'p-1');
+        $this->assertSame('SMS envoyé par la puce du CI à 10:15', $d->libelleSms());
+
+        // Plus rien à faire pour la commande, même plus tard
+        Carbon::setTestNow('2026-12-09 10:30:00');
+        $this->assertSame(0, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $this->assertSame([], $this->smsCaptures);
+
+        // Ancienne application (sans sms_puce) : Orange, comme avant
+        $this->demande($s, ['client_id' => 'p-2'])->assertCreated()->assertJsonMissingPath('sms');
+        $this->assertCount(1, $this->smsCaptures);
+        $this->assertSame('orange', Demande::firstWhere('client_id', 'p-2')->sms_canal);
+
+        // Un autre commercial ne peut pas signaler l'envoi de cette demande
+        $s2 = $this->ouvrirSession($this->djibo);
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => false], ['Authorization' => 'Bearer ' . $s2])->assertStatus(404);
+        $this->relacherSms();
+    }
+
+    public function test_echec_de_la_puce_orange_prend_le_relais_aussitot(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertCreated()->assertJsonPath('demande.sms_statut', 'puce');
+
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => false, 'erreur' => 'Pas de crédit'], ['Authorization' => 'Bearer ' . $s])->assertOk();
+        $d = Demande::firstWhere('client_id', 'p-1');
+        $this->assertSame('envoye', $d->sms_statut);
+        $this->assertSame('orange', $d->sms_canal);
+        $this->assertCount(1, $this->smsCaptures);
+        $this->assertSame('77989926', $this->smsCaptures[0][0]);
+
+        // Un « envoyé » tardif ne change plus rien
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => true], ['Authorization' => 'Bearer ' . $s])->assertOk();
+        $this->assertSame('orange', $d->fresh()->sms_canal);
+        $this->relacherSms();
+    }
+
+    public function test_sans_nouvelles_du_telephone_orange_apres_90_secondes(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertCreated();
+
+        // Renvoi de la demande après une coupure : le téléphone reçoit encore le SMS à envoyer
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertOk()->assertJsonPath('doublon', true)->assertJsonPath('sms.numero', '77989926');
+
+        Carbon::setTestNow('2026-12-09 10:16:00'); // 60 s : on attend encore le téléphone
+        $this->assertSame(0, app(DemandeSmsService::class)->renvoyerEnAttente());
+        Carbon::setTestNow('2026-12-09 10:16:31'); // 91 s : Orange prend le relais
+        $this->assertSame(1, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $d = Demande::firstWhere('client_id', 'p-1');
+        $this->assertSame('envoye', $d->sms_statut);
+        $this->assertSame('orange', $d->sms_canal);
+        $this->assertCount(1, $this->smsCaptures);
+        // Plus de SMS à confier au téléphone
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertOk()->assertJsonMissingPath('sms');
+        $this->relacherSms();
+    }
+
+    public function test_la_tete_de_pont_peut_imposer_orange(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_numero' => '', 'sms_canal' => 'orange'])
+            ->assertSessionHas('success', 'Un SMS sera envoyé au 77 98 99 26 à chaque demande, par l’API Orange.');
+        $this->assertSame('orange', DemandeSmsService::canalPour($this->t1));
+        $this->assertSame('puce', DemandeSmsService::canalPour($this->t2));
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $s])->assertJsonPath('sms_puce', false);
+        $this->demande($s, ['sms_puce' => true])->assertCreated()->assertJsonMissingPath('sms');
+        $this->assertSame('orange', Demande::first()->sms_canal);
+
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_canal' => 'pigeon'])->assertSessionHasErrors('sms_canal');
         $this->relacherSms();
     }
 

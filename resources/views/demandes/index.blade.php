@@ -120,7 +120,7 @@
                     <td class="num dm-retrait">{{ $d->type === 'retrait' ? fcfa($d->montant) : '' }}</td>
                     <td class="num dm-versement">{{ $d->type === 'versement' ? fcfa($d->montant) : '' }}</td>
                     <td><code>{{ $d->reference }}</code>
-                        <span class="cell-sub" style="{{ $d->sms_statut === 'echec' ? 'color:var(--danger)' : '' }}" title="{{ $d->sms_erreur }}">{{ Demande::SMS_STATUTS[$d->sms_statut] ?? $d->sms_statut }}{{ $d->sms_envoye_le ? ' à ' . $d->sms_envoye_le->format('H:i') : '' }}</span>
+                        <span class="cell-sub" style="{{ $d->sms_statut === 'echec' ? 'color:var(--danger)' : '' }}" title="{{ $d->sms_erreur }}">{{ $d->libelleSms() }}</span>
                     </td>
                     <td><span class="badge badge-{{ $st['badge'] }}">{{ $st['label'] }}</span>
                         @if ($d->statut !== 'en_attente' && $d->traitePar)<span class="cell-sub">par {{ $d->traitePar->nom }} à {{ $d->traite_le?->format('H:i') }}</span>@endif

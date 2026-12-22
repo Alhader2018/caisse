@@ -5,12 +5,14 @@ namespace App\Models;
 use App\Services\ControleOperateurService;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Str;
 
 /**
  * Demande d'achat UV, de retrait ou de versement (espèces remises à la tête de pont, sans PDV)
  * faite par un commercial depuis l'application mobile.
  * Elle arrive « en attente » sur la page Demandes ; la tête de pont la valide ou la rejette.
- * Un SMS au format fixe est envoyé en même temps au numéro de la tête de pont (API Orange SMS).
+ * Un SMS au format fixe est envoyé en même temps au numéro de la tête de pont : par la puce du commercial
+ * (application SYDRACI 1.6.0 et plus, Orange en secours), sinon par l'API Orange SMS.
  */
 class Demande extends Model
 {
@@ -24,6 +26,7 @@ class Demande extends Model
 
     public const SMS_STATUTS = [
         'a_envoyer' => 'SMS en cours d’envoi',
+        'puce' => 'SMS en cours d’envoi par la puce du CI',
         'envoye' => 'SMS envoyé',
         'echec' => 'SMS non envoyé',
         'desactive' => 'SMS désactivé',
@@ -104,18 +107,33 @@ class Demande extends Model
         return $ref;
     }
 
-    /** Texte du SMS envoyé à la tête de pont : format fixe, montant toujours complet. */
+    /**
+     * Texte du SMS envoyé à la tête de pont : format fixe, montant toujours complet.
+     * Sans accents : un seul caractère accentué ferait passer le SMS en Unicode (70 caractères au lieu de 160)
+     * et le ferait compter comme 2 ou 3 SMS.
+     */
     public function texteSms(): string
     {
         $this->loadMissing('commercial');
         $c = $this->commercial;
-        return implode("\n", array_filter([
+        // Ligne par ligne : Str::ascii remplace aussi les retours à la ligne
+        return implode("\n", array_map(fn (string $l) => Str::ascii($l), array_filter([
             'SYDRACI ' . (['achat' => 'ACHAT UV', 'versement' => 'VERSEMENT'][$this->type] ?? 'RETRAIT'),
             $this->pdv_numero !== '' ? 'PDV ' . $this->pdv_numero . ($this->nom_contact !== '' ? ' (' . $this->nom_contact . ')' : '') : null,
             'Montant ' . number_format($this->montant, 0, ',', ' ') . ' F',
             'CI ' . ($c?->nom ?? '') . ($c?->numero ? ' ' . $c->numero : ''),
             $this->journee->format('d/m') . ' ' . $this->heure . ' Ref ' . $this->reference,
-        ]));
+        ])));
+    }
+
+    /** État du SMS pour la page Demandes : « SMS envoyé par la puce du CI à 10:31 ». */
+    public function libelleSms(): string
+    {
+        $l = self::SMS_STATUTS[$this->sms_statut] ?? $this->sms_statut;
+        if ($this->sms_statut === 'envoye') {
+            $l .= ['puce' => ' par la puce du CI', 'orange' => ' par Orange'][$this->sms_canal ?? ''] ?? '';
+        }
+        return $l . ($this->sms_envoye_le ? ' à ' . $this->sms_envoye_le->format('H:i') : '');
     }
 
     public function pourApi(): array
@@ -133,6 +151,7 @@ class Demande extends Model
             'statut_libelle' => self::STATUTS[$this->statut]['label'] ?? $this->statut,
             'motif_rejet' => $this->motif_rejet,
             'sms_statut' => $this->sms_statut,
+            'sms_canal' => $this->sms_canal,
             // Contrôle avec le relevé Orange : null tant que l'administrateur n'a pas importé le relevé de la journée
             'controle_statut' => $this->controle_statut,
             'controle_libelle' => $this->controle_statut

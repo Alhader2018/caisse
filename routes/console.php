@@ -11,5 +11,6 @@ use Illuminate\Support\Facades\Schedule;
 Schedule::command('caisse:sauvegarde')->dailyAt('13:00')->withoutOverlapping();
 Schedule::command('caisse:sauvegarde')->dailyAt('23:30')->withoutOverlapping();
 
-// SMS des demandes des commerciaux (application mobile) non partis : nouvel essai toutes les 5 minutes
-Schedule::command('demandes:renvoyer-sms')->everyFiveMinutes()->withoutOverlapping();
+// SMS des demandes des commerciaux (application mobile) non partis : nouvel essai par Orange toutes les minutes,
+// et relais d'Orange pour les SMS confiés à la puce du commercial sans nouvelles du téléphone depuis 90 s
+Schedule::command('demandes:renvoyer-sms')->everyMinute()->withoutOverlapping();

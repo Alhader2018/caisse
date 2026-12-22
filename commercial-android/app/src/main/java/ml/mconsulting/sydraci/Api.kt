@@ -50,7 +50,14 @@ object Api {
 
     fun demandes(r: Reglages, date: String): Reponse = appel(r, "GET", "/demandes?date=$date", r.session, null)
 
-    fun envoyerDemande(r: Reglages, d: DemandeLocale): Reponse = appel(r, "POST", "/demandes", r.session, d.pourApi())
+    /** [smsPuce] : le téléphone peut envoyer le SMS lui-même ; la réponse contient alors sms: {numero, texte}. */
+    fun envoyerDemande(r: Reglages, d: DemandeLocale, smsPuce: Boolean): Reponse =
+        appel(r, "POST", "/demandes", r.session, d.pourApi().put("sms_puce", smsPuce))
+
+    /** Résultat de l'envoi du SMS par la puce (échec = la caisse envoie par Orange). */
+    fun statutSms(r: Reglages, clientId: String, envoye: Boolean, erreur: String): Reponse =
+        appel(r, "POST", "/demandes/sms", r.session,
+            JSONObject().put("client_id", clientId).put("envoye", envoye).put("erreur", erreur.take(200)))
 
     /** Reporting Orange : totaux de la période et contrôle des demandes avec le relevé de l'opérateur. */
     fun reporting(r: Reglages, du: String, au: String): Reponse = appel(r, "GET", "/reporting?du=$du&au=$au", r.session, null)
@@ -67,6 +74,7 @@ object Api {
         json.optJSONObject("tete_de_pont")?.optString("nom")?.takeIf { it.isNotBlank() && it != "null" }?.let { r.teteDePont = it }
         json.optJSONArray("portefeuille")?.let { r.portefeuilleJson = it.toString() }
         if (json.has("petit_montant_max")) r.petitMontantMax = json.optLong("petit_montant_max", 25_000L)
+        r.smsPuce = json.optBoolean("sms_puce", false)
     }
 
     private fun nomAppareil(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(100)
