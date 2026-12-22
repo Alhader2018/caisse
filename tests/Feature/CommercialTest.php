@@ -104,21 +104,28 @@ class CommercialTest extends TestCase
         $this->actingAs($this->com)->getJson(route('validation.compte'))->assertForbidden();
     }
 
-    public function test_onglet_banques_regroupe_les_operations_rares_de_la_tete_de_pont(): void
+    public function test_saisie_de_la_tete_de_pont_limitee_a_trois_boutons(): void
     {
         $this->t1->update(['saisie_interface' => 'simple']);
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()
-            ->assertSee('data-tile="achat_uv:especes"', false)->assertDontSee('data-tile="depot_caisse:especes"', false)
-            ->assertDontSee('data-tile="appro_uv:banque"', false)->assertSee('🏦 Banques');
+        $page = $this->actingAs($this->tdp)->get(route('saisie'))->assertOk();
+        foreach (['achat_uv:especes', 'retour_uv:especes', 'achat_uv:banque'] as $cle) {
+            $page->assertSee('data-tile="' . $cle . '"', false);
+        }
+        foreach (['achat_uv:credit', 'retour_uv:reglement_dette', 'depot_caisse:especes', 'appro_uv:banque'] as $cle) {
+            $page->assertDontSee('data-tile="' . $cle . '"', false);
+        }
+        // Achat en bleu, retour en rouge ; plus d'onglet « Banques »
+        $page->assertSee('sm-type sm-type-blue', false)->assertSee('sm-type sm-type-red', false)->assertDontSee('🏦 Banques');
         $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'banque']))->assertOk()
-            ->assertSee('data-tile="depot_caisse:especes"', false)->assertSee('data-tile="envoi_uv:banque"', false)
-            ->assertDontSee('data-tile="achat_uv:especes"', false)->assertSee('name="onglet" value="banque"', false);
+            ->assertSee('data-tile="achat_uv:banque"', false)->assertDontSee('data-tile="depot_caisse:especes"', false);
 
-        // Après l'enregistrement, on reste dans l'onglet Banques
+        // Achat payé par banque : stock UV −, caisse inchangée
         $this->actingAs($this->tdp)->post(route('operations.store'), [
-            'tile' => 'apport_caisse:especes', 'montant' => '200000', 'montant_confirme' => '200000',
-            'compte_libelle' => 'Retrait banque', 'onglet' => 'banque',
-        ])->assertRedirect(route('saisie', ['onglet' => 'banque']));
+            'tile' => 'achat_uv:banque', 'montant' => '200000', 'montant_confirme' => '200000', 'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001',
+        ])->assertSessionHasNoErrors();
+        $op = Operation::latest('id')->firstOrFail();
+        $this->assertSame(['achat_uv', 'banque'], [$op->type_op, $op->reglement]);
+        $this->assertSame([0, -200000, 0], \App\Support\Caisse::deltas('achat_uv', 'banque', 200000));
     }
 
     public function test_sans_mode_caisse_le_ticket_suit_le_reglage_de_la_tete_de_pont(): void

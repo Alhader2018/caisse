@@ -97,7 +97,7 @@
             <fieldset style="border:0;padding:0;margin:0;min-width:0" @disabled($locked)>
                 @foreach ([1, 2] as $row)
                     @continue(!collect($tuilesAffichees)->contains('row', $row))
-                    <div class="op-tiles-row">
+                    <div class="op-tiles-row" style="--cols:{{ max(5, collect($tuilesAffichees)->where('row', $row)->count()) }}">
                         @foreach ($tuilesAffichees as $key => $t)
                             @continue($t['row'] !== $row)
                             <button type="button" class="op-tile op-tile-row{{ $row }} {{ $key === $sel ? 'active' : '' }}" data-tile-key="{{ $key }}" data-accent="{{ $t['accent'] }}">

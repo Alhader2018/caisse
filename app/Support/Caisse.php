@@ -91,13 +91,16 @@ final class Caisse
     }
 
     /**
-     * Les 10 tuiles de saisie (2 rangées de 5).
+     * Les 11 tuiles de saisie (2 rangées). Achats en bleu, retours remboursés en rouge.
      */
     public const TILES = [
-        'achat_uv:especes' => ['row' => 1, 'title' => 'Achat', 'subtitle' => 'payé en espèces', 'accent' => 'green', 'type_op' => 'achat_uv', 'reglement' => 'especes', 'needs_pdv' => true,
+        'achat_uv:especes' => ['row' => 1, 'title' => 'Achat', 'subtitle' => 'payé en espèces', 'accent' => 'blue', 'type_op' => 'achat_uv', 'reglement' => 'especes', 'needs_pdv' => true,
             'description' => 'Le PDV achète des UV et paie immédiatement en espèces.',
             'impacts' => [['Caisse +', 'up'], ['Stock UV −', 'down'], ['Dette PDV : inchangée', 'neutral']]],
-        'achat_uv:credit' => ['row' => 1, 'title' => 'Achat', 'subtitle' => 'à crédit', 'accent' => 'green', 'type_op' => 'achat_uv', 'reglement' => 'credit', 'needs_pdv' => true,
+        'achat_uv:banque' => ['row' => 1, 'title' => 'Achat', 'subtitle' => 'payé par banque', 'accent' => 'blue', 'type_op' => 'achat_uv', 'reglement' => 'banque', 'needs_pdv' => true,
+            'description' => 'Le PDV achète des UV et paie par virement ou dépôt sur le compte bancaire de la tête de pont.',
+            'impacts' => [['Caisse : inchangée', 'neutral'], ['Stock UV −', 'down'], ['Dette PDV : inchangée', 'neutral']]],
+        'achat_uv:credit' => ['row' => 1, 'title' => 'Achat', 'subtitle' => 'à crédit', 'accent' => 'blue', 'type_op' => 'achat_uv', 'reglement' => 'credit', 'needs_pdv' => true,
             'description' => 'Le PDV reçoit des UV sans payer immédiatement (crédit accordé).',
             'impacts' => [['Caisse : inchangée', 'neutral'], ['Stock UV −', 'down'], ['Dette PDV +', 'warn']]],
         'retour_uv:especes' => ['row' => 1, 'title' => 'Retour', 'subtitle' => 'remboursé en espèces', 'accent' => 'red', 'type_op' => 'retour_uv', 'reglement' => 'especes', 'needs_pdv' => true,
@@ -148,8 +151,12 @@ final class Caisse
     /** Opérations rares de la tête de pont (banque, autre TDP, entrées / sorties de caisse) : onglet « Banques ». */
     public const TUILES_BANQUE = ['appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
 
+    /** Saisie de la tête de pont : trois boutons seulement (achat en espèces, retour remboursé, achat payé par banque). */
+    public const TUILES_TDP = ['achat_uv:especes', 'retour_uv:especes', 'achat_uv:banque'];
+
     public const TILE_ICONES = [
         'achat_uv:especes'          => ['icone' => '🛒', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', '💵 payé']],
+        'achat_uv:banque'           => ['icone' => '🏦', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', 'banque']],
         'achat_uv:credit'           => ['icone' => '🧾', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', 'dette +']],
         'retour_uv:especes'         => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', '💵 rendu']],
         'retour_uv:reglement_dette' => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'dette −']],
@@ -210,6 +217,7 @@ final class Caisse
         return match (true) {
             $type === 'achat_uv' && $reglement === 'especes' => 'Payé en espèces',
             $type === 'achat_uv' && $reglement === 'credit' => 'À crédit',
+            $type === 'achat_uv' && $reglement === 'banque' => 'Payé par banque',
             $type === 'retour_uv' && $reglement === 'especes' => 'Remboursé en espèces',
             $type === 'retour_uv' && $reglement === 'reglement_dette' => 'Paiement en UV',
             $type === 'annulation_uv' => 'Annule un doublon',
