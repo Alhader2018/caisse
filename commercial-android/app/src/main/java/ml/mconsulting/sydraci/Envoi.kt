@@ -28,12 +28,17 @@ object Envoi {
             val r = Reglages(context)
             val acceptees = ArrayList<String>()
             if (!r.sessionValide) return Resultat(Bilan.SESSION, acceptees, "Entrez votre code PIN pour envoyer les demandes en attente.")
+            SmsPuce.signalerEnAttente(context)
             for (d in FileDemandes.aEnvoyer(context)) {
-                val rep = Api.envoyerDemande(r, d)
+                val rep = Api.envoyerDemande(r, d, SmsPuce.pret(context, r))
                 when {
                     rep.ok -> {
                         FileDemandes.retirer(context, d.clientId)
                         rep.json?.optJSONObject("demande")?.optString("reference")?.let { acceptees.add(it) }
+                        // La tête de pont accepte le SMS par la puce : il part aussitôt du téléphone
+                        rep.json?.optJSONObject("sms")?.let { sms ->
+                            SmsPuce.envoyer(context, sms.optString("numero"), sms.optString("texte"), d.clientId, sms.optBoolean("secours", true))
+                        }
                     }
                     rep.sessionExpiree -> {
                         r.fermerSession()

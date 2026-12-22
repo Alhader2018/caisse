@@ -7,7 +7,8 @@ use Illuminate\Console\Command;
 
 /**
  * Renvoie à la tête de pont les SMS des demandes des commerciaux qui ne sont pas partis
- * (réseau Orange indisponible, jeton expiré…). Planifié toutes les 5 minutes (routes/console.php).
+ * (réseau Orange indisponible, jeton expiré…) et prend le relais de la puce du commercial resté sans nouvelles.
+ * Planifié toutes les minutes (routes/console.php).
  */
 class RenvoyerSmsDemandes extends Command
 {

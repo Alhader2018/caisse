@@ -59,6 +59,26 @@ class Reglages(context: Context) {
         get() = prefs.getString("derniere_erreur", "") ?: ""
         set(v) = prefs.edit().putString("derniere_erreur", v).apply()
 
+    /** La tête de pont veut que le SMS des demandes parte de la puce du commercial (profil renvoyé par la caisse). */
+    var smsPuce: Boolean
+        get() = prefs.getBoolean("sms_puce", false)
+        set(v) = prefs.edit().putBoolean("sms_puce", v).apply()
+
+    /** false : la tête de pont a coupé l'envoi par Orange, le SMS ne part que de la puce (profil de la caisse). */
+    var smsOrange: Boolean
+        get() = prefs.getBoolean("sms_orange", true)
+        set(v) = prefs.edit().putBoolean("sms_orange", v).apply()
+
+    /** Puce choisie pour les SMS (identifiant Android de l'abonnement ; -1 = pas de choix). */
+    var puceSms: Int
+        get() = prefs.getInt("puce_sms", -1)
+        set(v) = prefs.edit().putInt("puce_sms", v).apply()
+
+    /** L'autorisation d'envoyer des SMS a déjà été proposée à l'accueil (une seule fois ; ensuite via Paramètres). */
+    var smsProposes: Boolean
+        get() = prefs.getBoolean("sms_proposes", false)
+        set(v) = prefs.edit().putBoolean("sms_proposes", v).apply()
+
     /** Moment où l'application est passée en arrière-plan (verrouillage par PIN après 5 minutes). */
     var arrierePlanDepuis: Long
         get() = prefs.getLong("arriere_plan", 0L)

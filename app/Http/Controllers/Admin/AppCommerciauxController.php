@@ -59,6 +59,7 @@ class AppCommerciauxController extends Controller
             'smsPret' => OrangeSmsClient::estActif() && app(OrangeSmsClient::class)->estConfigure(),
             'smsDemandesActif' => $tdp ? DemandeSmsService::actifPour($tdp) : true,
             'smsDemandesNumero' => $tdp ? DemandeSmsService::numeroChoisi($tdp) : '',
+            'smsDemandesCanal' => $tdp ? DemandeSmsService::canalPour($tdp) : 'puce',
         ]);
     }
 
@@ -71,8 +72,10 @@ class AppCommerciauxController extends Controller
         $d = $request->validate([
             'sms_actif' => ['nullable', 'boolean'],
             'sms_numero' => ['nullable', 'regex:/^[5-9]\d{7}$/'],
+            'sms_canal' => ['nullable', 'in:' . implode(',', array_keys(DemandeSmsService::CANAUX))],
         ], ['sms_numero.*' => 'Numéro invalide : 8 chiffres commençant par 5, 6, 7, 8 ou 9 (ou laissez vide).']);
         $actif = $request->boolean('sms_actif');
+        $canal = (string) ($d['sms_canal'] ?? DemandeSmsService::canalPour($tdp));
         $numero = (string) ($d['sms_numero'] ?? '');
         if ($numero === CommercialMobileController::numero8((string) $tdp->numero)) {
             $numero = ''; // même numéro que la tête de pont : rien à retenir
@@ -82,11 +85,16 @@ class AppCommerciauxController extends Controller
         }
         Parametre::ecrire('demandes_sms_actif_' . $tdp->id, $actif ? '1' : '0');
         Parametre::ecrire('demandes_sms_numero_' . $tdp->id, $numero);
+        Parametre::ecrire('demandes_sms_canal_' . $tdp->id, $canal);
         $vers = $numero !== '' ? $numero : (string) $tdp->numero;
+        $par = [
+            'puce' => 'par la puce du commercial (Orange en secours)',
+            'puce_seule' => 'par la puce du commercial uniquement (jamais par Orange)',
+        ][$canal] ?? 'par l’API Orange';
         AuditLog::record($request->user(), 'demandes.sms', 'tete_de_pont', $tdp->id,
-            $actif ? "SMS des demandes envoyé au {$vers} ({$tdp->label()})" : "SMS des demandes coupé ({$tdp->label()})", [], $tdp->id);
+            $actif ? "SMS des demandes envoyé au {$vers} {$par} ({$tdp->label()})" : "SMS des demandes coupé ({$tdp->label()})", [], $tdp->id);
         return redirect()->route('admin.app-commerciaux')->with('success', $actif
-            ? 'Un SMS sera envoyé au ' . trim(chunk_split($vers, 2, ' ')) . ' à chaque demande.'
+            ? 'Un SMS sera envoyé au ' . trim(chunk_split($vers, 2, ' ')) . " à chaque demande, {$par}."
             : 'Plus de SMS à chaque demande : les demandes restent visibles dans l’onglet Demandes.');
     }
 
