@@ -52,6 +52,12 @@ Choix de la tête de pont : *Paramètres › App commerciaux › Envoyé par* (p
 
 Les anciennes versions (sans `sms_puce`) et le code d'activation passent toujours par Orange.
 
+**Puce uniquement (version 1.6.1)** : choix « Puce du commercial uniquement (jamais Orange) ». La caisse n'envoie
+plus aucun SMS de demande par Orange (`sms_orange: false` dans le profil, `sms.secours: false` dans la réponse).
+Si la puce échoue, l'écran *Envoyée* affiche **Renvoyer le SMS** (numéro et texte gardés sur le téléphone) ;
+sans nouvelles après 90 s, la caisse note l'échec. L'autorisation SMS est redemandée à chaque accueil tant qu'elle
+manque. Les demandes d'une ancienne version arrivent sans SMS. Le code d'activation passe toujours par Orange.
+
 ## Répertoire du commercial
 
 La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Contacts »

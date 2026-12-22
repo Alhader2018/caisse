@@ -75,6 +75,7 @@ object Api {
         json.optJSONArray("portefeuille")?.let { r.portefeuilleJson = it.toString() }
         if (json.has("petit_montant_max")) r.petitMontantMax = json.optLong("petit_montant_max", 25_000L)
         r.smsPuce = json.optBoolean("sms_puce", false)
+        r.smsOrange = json.optBoolean("sms_orange", true)
     }
 
     private fun nomAppareil(): String = (Build.MANUFACTURER + " " + Build.MODEL).trim().take(100)

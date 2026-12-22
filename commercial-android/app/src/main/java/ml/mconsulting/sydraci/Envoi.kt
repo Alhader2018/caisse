@@ -37,7 +37,7 @@ object Envoi {
                         rep.json?.optJSONObject("demande")?.optString("reference")?.let { acceptees.add(it) }
                         // La tête de pont accepte le SMS par la puce : il part aussitôt du téléphone
                         rep.json?.optJSONObject("sms")?.let { sms ->
-                            SmsPuce.envoyer(context, sms.optString("numero"), sms.optString("texte"), d.clientId)
+                            SmsPuce.envoyer(context, sms.optString("numero"), sms.optString("texte"), d.clientId, sms.optBoolean("secours", true))
                         }
                     }
                     rep.sessionExpiree -> {

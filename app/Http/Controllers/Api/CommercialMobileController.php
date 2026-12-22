@@ -387,11 +387,15 @@ class CommercialMobileController extends Controller
     private function doublon(Demande $existante): JsonResponse
     {
         $extra = [];
-        if ($existante->sms_statut === 'puce') {
-            $existante->loadMissing('teteDePont', 'commercial');
-            $numero = $existante->teteDePont ? self::numero8(DemandeSmsService::numeroPour($existante->teteDePont)) : '';
+        $existante->loadMissing('teteDePont', 'commercial');
+        $tdp = $existante->teteDePont;
+        // Sans Orange, un SMS en échec repart aussi de la puce au renvoi de la demande
+        $aEnvoyer = $existante->sms_statut === 'puce'
+            || ($existante->sms_statut === 'echec' && $tdp && DemandeSmsService::pucePour($tdp) && !DemandeSmsService::orangeAutorise($tdp));
+        if ($aEnvoyer && $tdp) {
+            $numero = self::numero8(DemandeSmsService::numeroPour($tdp));
             if (preg_match('/^[5-9]\d{7}$/', $numero)) {
-                $extra['sms'] = ['numero' => $numero, 'texte' => $existante->texteSms()];
+                $extra['sms'] = ['numero' => $numero, 'texte' => $existante->texteSms(), 'secours' => DemandeSmsService::orangeAutorise($tdp)];
             }
         }
         return response()->json(['ok' => true, 'doublon' => true, 'demande' => $existante->pourApi()] + $extra, 200);
@@ -421,7 +425,9 @@ class CommercialMobileController extends Controller
             'petit_montant_max' => Caisse::PETIT_MONTANT_MAX,
             // La tête de pont veut que le SMS des demandes parte de la puce du commercial (l'application demande l'autorisation)
             'sms_puce' => $acces->teteDePont
-                && DemandeSmsService::actifPour($acces->teteDePont) && DemandeSmsService::canalPour($acces->teteDePont) === 'puce',
+                && DemandeSmsService::actifPour($acces->teteDePont) && DemandeSmsService::pucePour($acces->teteDePont),
+            // false : envoi par Orange coupé, le SMS ne part QUE de la puce (le commercial relance s'il échoue)
+            'sms_orange' => !$acces->teteDePont || DemandeSmsService::orangeAutorise($acces->teteDePont),
         ];
     }
 

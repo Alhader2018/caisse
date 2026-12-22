@@ -722,7 +722,16 @@ class MainActivity : Activity() {
             // SMS à la tête de pont : état réel s'il part de la puce, sinon envoyé par la caisse
             val ligneSms = Charte.texte(this, "", 15f, GRIS, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(10), 0, 0) }
             contenu.addView(ligneSms)
-            suivreSms(d.clientId, ligneSms)
+            // Sans Orange en secours : le commercial relance lui-même un SMS qui n'est pas parti
+            val renvoyer = Charte.bouton(this, "Renvoyer le SMS", ORANGE).apply {
+                visibility = View.GONE
+                setOnClickListener {
+                    visibility = View.GONE
+                    if (SmsPuce.relancer(this@MainActivity, d.clientId)) suivreSms(d.clientId, ligneSms, this)
+                }
+            }
+            contenu.addView(renvoyer)
+            suivreSms(d.clientId, ligneSms, renvoyer)
         }
         contenu.addView(View(this).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) })
         contenu.addView(Charte.bouton(this, "Terminé", MARINE).apply {
@@ -737,15 +746,28 @@ class MainActivity : Activity() {
     private val minuterie = Handler(Looper.getMainLooper())
 
     /** Met à jour la ligne « SMS » de l'écran Résultat jusqu'au résultat d'Android (2 minutes au plus). */
-    private fun suivreSms(clientId: String, ligne: TextView, debut: Long = System.currentTimeMillis()) {
+    private fun suivreSms(clientId: String, ligne: TextView, renvoyer: View, debut: Long = System.currentTimeMillis()) {
         if (ecran != Ecran.RESULTAT || !ligne.isAttachedToWindow && System.currentTimeMillis() - debut > 1000) return
         val etat = SmsPuce.etat(this, clientId)
+        val secours = SmsPuce.secours(this, clientId)
         when (etat) {
-            null -> { ligne.text = "SMS envoyé à la tête de pont par la caisse"; ligne.setTextColor(GRIS); return }
+            null -> {
+                ligne.text = if (reglages.smsOrange) "SMS envoyé à la tête de pont par la caisse"
+                    else "Aucun SMS envoyé : autorisez les SMS dans Paramètres (votre tête de pont n'utilise plus Orange)"
+                ligne.setTextColor(if (reglages.smsOrange) GRIS else ROUGE)
+                return
+            }
             SmsPuce.ENVOYE -> { ligne.text = "✓ SMS envoyé à la tête de pont depuis votre puce"; ligne.setTextColor(VERT); return }
             SmsPuce.ECHEC -> {
-                ligne.text = "SMS non parti de votre puce (" + SmsPuce.erreur(this, clientId) + ") : la caisse l'envoie par Orange"
-                ligne.setTextColor(BRUN)
+                val raison = SmsPuce.erreur(this, clientId)
+                if (secours) {
+                    ligne.text = "SMS non parti de votre puce ($raison) : la caisse l'envoie par Orange"
+                    ligne.setTextColor(BRUN)
+                } else {
+                    ligne.text = "SMS non parti de votre puce ($raison). Vérifiez votre crédit et le réseau, puis renvoyez-le."
+                    ligne.setTextColor(ROUGE)
+                    renvoyer.visibility = View.VISIBLE
+                }
                 return
             }
             else -> {
@@ -754,27 +776,33 @@ class MainActivity : Activity() {
             }
         }
         if (System.currentTimeMillis() - debut > 120_000) {
-            ligne.text = "SMS sans réponse du téléphone : la caisse l'envoie par Orange"
-            ligne.setTextColor(BRUN)
+            ligne.text = if (secours) "SMS sans réponse du téléphone : la caisse l'envoie par Orange"
+                else "SMS sans réponse du téléphone : appelez votre tête de pont pour lui donner la référence"
+            ligne.setTextColor(if (secours) BRUN else ROUGE)
             return
         }
-        minuterie.postDelayed({ suivreSms(clientId, ligne, debut) }, 700)
+        minuterie.postDelayed({ suivreSms(clientId, ligne, renvoyer, debut) }, 700)
     }
 
     // ------------------------------------------------------------------ SMS par la puce du commercial
 
-    /** À l'accueil, une seule fois : propose d'envoyer les SMS des demandes depuis la puce CI. */
+    /**
+     * À l'accueil : propose d'envoyer les SMS des demandes depuis la puce CI. Une seule fois si Orange reste en secours ;
+     * à chaque passage tant que ce n'est pas autorisé si la tête de pont a coupé Orange (sinon aucun SMS ne part).
+     */
     private fun proposerSmsPuce() {
         if (!reglages.smsPuce || Build.VERSION.SDK_INT < 23) return
         if (SmsPuce.autorise(this)) {
             if (SmsPuce.choixNecessaire(this, reglages)) choisirPuce()
             return
         }
-        if (reglages.smsProposes) return
+        if (reglages.smsOrange && reglages.smsProposes) return
         reglages.smsProposes = true
         AlertDialog.Builder(this)
             .setTitle("SMS des demandes")
-            .setMessage("Votre tête de pont souhaite recevoir le SMS de chaque demande depuis votre puce CI : il arrive plus vite et ne coûte rien à la caisse.\n\nAutorisez l'application à envoyer des SMS (uniquement à votre tête de pont).")
+            .setMessage(if (reglages.smsOrange)
+                "Votre tête de pont souhaite recevoir le SMS de chaque demande depuis votre puce CI : il arrive plus vite et ne coûte rien à la caisse.\n\nAutorisez l'application à envoyer des SMS (uniquement à votre tête de pont)."
+                else "Votre tête de pont n'utilise plus les SMS Orange : le SMS de chaque demande doit partir de votre puce CI.\n\nSans cette autorisation, vos demandes arrivent sans SMS. L'application n'envoie des SMS qu'à votre tête de pont.")
             .setPositiveButton("Autoriser") { _, _ -> demanderSms() }
             .setNegativeButton("Plus tard", null)
             .show()
@@ -804,8 +832,8 @@ class MainActivity : Activity() {
     /** Ligne « SMS des demandes » de Paramètres. */
     private fun etatSmsPuce(): Pair<String, Int> = when {
         !reglages.smsPuce -> "Par la caisse (Orange)" to TEXTE
-        !SmsPuce.autorise(this) -> "Par la caisse : autorisation à donner" to BRUN
-        SmsPuce.choixNecessaire(this, reglages) -> "Par la caisse : puce à choisir" to BRUN
+        !SmsPuce.autorise(this) -> (if (reglages.smsOrange) "Par la caisse : autorisation à donner" else "Aucun SMS : autorisation à donner") to if (reglages.smsOrange) BRUN else ROUGE
+        SmsPuce.choixNecessaire(this, reglages) -> (if (reglages.smsOrange) "Par la caisse : puce à choisir" else "Aucun SMS : puce à choisir") to if (reglages.smsOrange) BRUN else ROUGE
         else -> ("Par votre puce" + (SmsPuce.puceChoisie(this, reglages)?.let { " (" + it.libelle + ")" } ?: "")) to VERT
     }
 
@@ -1295,7 +1323,8 @@ class MainActivity : Activity() {
         }
         remplirSms()
         contenu.addView(Charte.texte(this, if (reglages.smsPuce)
-            "Le SMS de chaque demande part de votre puce vers votre tête de pont, puis la caisse est prévenue. S'il ne part pas (crédit, réseau), la caisse l'envoie par Orange."
+            (if (reglages.smsOrange) "Le SMS de chaque demande part de votre puce vers votre tête de pont, puis la caisse est prévenue. S'il ne part pas (crédit, réseau), la caisse l'envoie par Orange."
+            else "Le SMS de chaque demande part uniquement de votre puce (votre tête de pont n'utilise plus Orange). S'il ne part pas, touchez « Renvoyer le SMS » après avoir vérifié votre crédit.")
             else "Le SMS de chaque demande est envoyé à votre tête de pont par la caisse.", 14f, GRIS))
 
         contenu.addView(etiquette("SÉCURITÉ", 18))

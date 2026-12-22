@@ -87,7 +87,10 @@ class AppCommerciauxController extends Controller
         Parametre::ecrire('demandes_sms_numero_' . $tdp->id, $numero);
         Parametre::ecrire('demandes_sms_canal_' . $tdp->id, $canal);
         $vers = $numero !== '' ? $numero : (string) $tdp->numero;
-        $par = $canal === 'puce' ? 'par la puce du commercial (Orange en secours)' : 'par l’API Orange';
+        $par = [
+            'puce' => 'par la puce du commercial (Orange en secours)',
+            'puce_seule' => 'par la puce du commercial uniquement (jamais par Orange)',
+        ][$canal] ?? 'par l’API Orange';
         AuditLog::record($request->user(), 'demandes.sms', 'tete_de_pont', $tdp->id,
             $actif ? "SMS des demandes envoyé au {$vers} {$par} ({$tdp->label()})" : "SMS des demandes coupé ({$tdp->label()})", [], $tdp->id);
         return redirect()->route('admin.app-commerciaux')->with('success', $actif

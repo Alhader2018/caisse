@@ -64,6 +64,11 @@ class Reglages(context: Context) {
         get() = prefs.getBoolean("sms_puce", false)
         set(v) = prefs.edit().putBoolean("sms_puce", v).apply()
 
+    /** false : la tête de pont a coupé l'envoi par Orange, le SMS ne part que de la puce (profil de la caisse). */
+    var smsOrange: Boolean
+        get() = prefs.getBoolean("sms_orange", true)
+        set(v) = prefs.edit().putBoolean("sms_orange", v).apply()
+
     /** Puce choisie pour les SMS (identifiant Android de l'abonnement ; -1 = pas de choix). */
     var puceSms: Int
         get() = prefs.getInt("puce_sms", -1)

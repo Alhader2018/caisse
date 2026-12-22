@@ -428,6 +428,48 @@ class AppCommercialTest extends TestCase
         $this->relacherSms();
     }
 
+    public function test_puce_seule_aucun_sms_par_orange_et_relance_par_le_commercial(): void
+    {
+        $s = $this->ouvrirSession($this->badji);
+        $this->capturerSms();
+        $this->smsCaptures = [];
+        $this->actingAs($this->tdp)->put(route('admin.app-commerciaux.sms-demandes'), ['sms_actif' => '1', 'sms_canal' => 'puce_seule'])
+            ->assertSessionHas('success', 'Un SMS sera envoyé au 77 98 99 26 à chaque demande, par la puce du commercial uniquement (jamais par Orange).');
+        $this->getJson('/api/commercial/moi', ['Authorization' => 'Bearer ' . $s])->assertJsonPath('sms_puce', true)->assertJsonPath('sms_orange', false);
+
+        // Échec de la puce : pas d'Orange, la commande ne réessaie pas
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertCreated()->assertJsonPath('sms.secours', false);
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => false, 'erreur' => 'pas de réseau'], ['Authorization' => 'Bearer ' . $s])->assertOk();
+        $d = Demande::firstWhere('client_id', 'p-1');
+        $this->assertSame('echec', $d->sms_statut);
+        $this->assertSame('Puce du CI : pas de réseau', $d->sms_erreur);
+        Carbon::setTestNow('2026-12-09 10:30:00');
+        $this->assertSame(0, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $this->assertSame([], $this->smsCaptures);
+
+        // Le commercial relance depuis l'application : le SMS est enfin envoyé par sa puce
+        $this->demande($s, ['client_id' => 'p-1', 'sms_puce' => true])->assertOk()->assertJsonPath('sms.numero', '77989926');
+        $this->postJson('/api/commercial/demandes/sms', ['client_id' => 'p-1', 'envoye' => true], ['Authorization' => 'Bearer ' . $s])
+            ->assertOk()->assertJsonPath('demande.sms_statut', 'envoye')->assertJsonPath('demande.sms_canal', 'puce');
+
+        // Téléphone muet : après 90 s, échec noté, toujours pas d'Orange
+        $this->demande($s, ['client_id' => 'p-2', 'sms_puce' => true])->assertCreated();
+        Carbon::setTestNow('2026-12-09 10:32:00');
+        $this->assertSame(1, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $d2 = Demande::firstWhere('client_id', 'p-2');
+        $this->assertSame('echec', $d2->sms_statut);
+        $this->assertStringContainsString('pas de nouvelles du téléphone', $d2->sms_erreur);
+        $this->assertStringContainsString('envoi par Orange coupé', $d2->sms_erreur);
+
+        // Ancienne application (sans sms_puce) : demande enregistrée, aucun SMS
+        $this->demande($s, ['client_id' => 'p-3'])->assertCreated()->assertJsonMissingPath('sms');
+        $this->assertSame('echec', Demande::firstWhere('client_id', 'p-3')->sms_statut);
+        Carbon::setTestNow('2026-12-09 11:00:00');
+        $this->assertSame(0, app(DemandeSmsService::class)->renvoyerEnAttente());
+        $this->assertSame([], $this->smsCaptures);
+        $this->relacherSms();
+    }
+
     public function test_la_tete_de_pont_peut_imposer_orange(): void
     {
         $s = $this->ouvrirSession($this->badji);

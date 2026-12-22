@@ -82,6 +82,17 @@ object SmsPuce {
 
     fun erreur(c: Context, clientId: String): String = lire(c, clientId)?.optString("erreur") ?: ""
 
+    /** Orange prend le relais si la puce échoue (false : envoi par l'opérateur coupé par la tête de pont). */
+    fun secours(c: Context, clientId: String): Boolean = lire(c, clientId)?.optBoolean("secours", true) ?: true
+
+    /** Relance un SMS en échec (sans Orange en secours) avec le numéro et le texte reçus de la caisse. */
+    fun relancer(c: Context, clientId: String): Boolean {
+        val o = lire(c, clientId) ?: return false
+        if (o.optString("etat") != ECHEC || o.optString("numero").isBlank()) return false
+        if (o.optBoolean("a_signaler")) ecrire(c, clientId, o.put("a_signaler", false))
+        envoyer(c, o.optString("numero"), o.optString("texte"), clientId, o.optBoolean("secours", true))
+        return true
+    }
     private fun lire(c: Context, clientId: String): JSONObject? =
         prefs(c).getString(clientId, null)?.let { try { JSONObject(it) } catch (e: Exception) { null } }
 
@@ -94,7 +105,7 @@ object SmsPuce {
      * Envoie [texte] au [numero] de la tête de pont depuis la puce choisie. Hors du fil principal ou non, peu importe :
      * l'envoi est confié à Android, le résultat arrive dans SmsEnvoiReceiver.
      */
-    fun envoyer(c: Context, numero: String, texte: String, clientId: String) {
+    fun envoyer(c: Context, numero: String, texte: String, clientId: String, secours: Boolean = true) {
         val r = Reglages(c)
         nettoyer(c)
         if (etat(c, clientId) == ENVOI || etat(c, clientId) == ENVOYE) return // déjà parti (renvoi de la demande)
@@ -102,7 +113,9 @@ object SmsPuce {
         try {
             val sms = gestionnaire(c, puceChoisie(c, r)?.id)
             val parties = sms.divideMessage(texte)
-            ecrire(c, clientId, JSONObject().put("etat", ENVOI).put("parties", parties.size).put("recues", 0).put("le", System.currentTimeMillis()))
+            // Numéro et texte gardés : sans Orange en secours, le commercial peut relancer l'envoi
+            ecrire(c, clientId, JSONObject().put("etat", ENVOI).put("parties", parties.size).put("recues", 0).put("le", System.currentTimeMillis())
+                .put("numero", numero).put("texte", texte).put("secours", secours))
             val accuses = ArrayList<PendingIntent>()
             for (i in parties.indices) {
                 val intent = Intent(c, SmsEnvoiReceiver::class.java).setAction(ACTION_ENVOYE).putExtra("client_id", clientId).putExtra("partie", i)
