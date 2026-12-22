@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=42">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=43">
     @php $modeIntegre = request()->boolean('embed'); @endphp
     @if ($modeIntegre)
         {{-- Page affichée dans une fenêtre d'une autre page (ex. Saisie depuis « SMS reçus ») : sans en-tête ni menus --}}
@@ -18,77 +18,93 @@
             .mode-integre .tab-surface { box-shadow: none; border: 0; }
         </style>
     @endif
+    <script>try { if (localStorage.getItem('caisse_menu_reduit') === '1') document.documentElement.classList.add('cp-reduit'); } catch (e) {}</script>
 </head>
 <body class="{{ $modeIntegre ? 'mode-integre' : '' }}" data-succes="{{ session('success') ? '1' : '0' }}">
-<div class="app-shell">
+<div class="app-shell cp-shell">
+    @php
+        // Menu latéral façon cPanel : une icône par page
+        $iconesMenu = ['saisie' => '✍️', 'demandes' => '📨', 'validation' => '✅', 'sessions' => '🗓️', 'pdv' => '👥', 'bilan' => '📊',
+            'tableau' => '📈', 'journal' => '📒', 'sms' => '💬', 'rapprochement' => '🔁', 'reclamations' => '⚠️'];
+        $lienParametres = $authUser->isAdmin() ? route('admin.tdps') : ($authUser->canManage() ? route('admin.ticket') : route('account.password'));
+        $surParametres = request()->routeIs('admin.*', 'account.*');
+    @endphp
 
-    <!-- En-tête noir style Orange (barre utilitaire + navigation) -->
-    <div class="orange-header-band no-print">
-        <div class="orange-header-inner">
-            <header id="slimTopbar" class="slim-topbar">
-                <form class="slim-left" method="post" action="{{ route('context.update') }}">
-                    @csrf
-                    @php($logoSociete = \App\Support\Societe::logoUrl())
-                    <span class="slim-brand">
-                        @if ($logoSociete)<img class="slim-logo" src="{{ $logoSociete }}" alt="">@endif
-                        {{ \App\Support\Societe::nom() ?: 'Caisse UV' }}
-                    </span>
-                    <span class="slim-sep">|</span>
-                    @unless ($authUser->isAgent())
-                        <input class="slim-control" type="date" name="journee" value="{{ $ctxJournee }}" onchange="this.form.submit()" aria-label="Journée" title="Journée">
-                    @endunless
-                    @if ($authUser->isScoped())
-                        <span class="slim-control" title="Tête de pont">{{ $ctxTdp?->nom ?? 'Aucune tête de pont' }}</span>
-                    @else
-                        <select class="slim-control" name="tdp_id" onchange="this.form.submit()" aria-label="Tête de pont" title="Tête de pont">
-                            @forelse ($ctxTdps as $t)
-                                <option value="{{ $t->id }}" @selected($ctxTdp?->id === $t->id)>{{ $t->nom }}</option>
-                            @empty
-                                <option value="">Aucune tête de pont</option>
-                            @endforelse
-                        </select>
-                    @endif
-                    @if ($ctxOpen && $ctxStale)
-                        <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · {{ $ctxOpen->especesCloturees() ? 'Ouvrir la journée' : 'À clôturer' }}</a>
-                    @elseif ($ctxOpen && $ctxOpen->especesCloturees())
-                        <a class="slim-session-pill closed" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Caisse comptée : opérations sans espèces seulement">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Espèces clôturées</a>
-                    @elseif ($ctxOpen)
-                        <a class="slim-session-pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Gérer les sessions">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Ouverte</a>
-                    @elseif ($ctxTodaySession)
-                        <span class="slim-session-pill closed">Journée clôturée</span>
-                    @else
-                        <span class="slim-session-pill closed">Aucune session</span>
-                    @endif
-                </form>
-
-                <div class="slim-right">
-                    <span class="slim-user">{{ $authUser->nom }} · {{ $authUser->roleLabel() }}</span>
-                    <span class="slim-sep">|</span>
-                    @if ($authUser->isAdmin())
-                        <a class="slim-btn" href="{{ route('admin.tdps') }}">Paramètres</a>
-                    @elseif ($authUser->canManage())
-                        <a class="slim-btn" href="{{ route('admin.ticket') }}">Paramètres</a>
-                    @else
-                        <a class="slim-btn" href="{{ route('account.password') }}">Paramètres</a>
-                    @endif
-                    <button type="button" class="slim-btn" onclick="window.print()">Imprimer</button>
-                    <form class="inline-form" method="post" action="{{ route('logout') }}">@csrf<button type="submit" class="slim-btn">Quitter</button></form>
-                </div>
-            </header>
-
-            <nav class="main-tabs" role="tablist">
-                <div class="orange-brand-square" title="Caisse UV"><span>UV</span><i aria-hidden="true"></i></div>
-                @foreach ($navTabs as $tab)
-                    <a class="main-tab {{ request()->routeIs($tab['route'], $tab['route'].'.*') ? 'active' : '' }}" href="{{ route($tab['route']) }}" role="tab" data-tab="{{ $tab['route'] }}">
-                        {{ $tab['label'] }}
-                        @if ($tab['count'] > 0)<span class="nav-count-badge">{{ $tab['count'] }}</span>@endif
-                    </a>
-                @endforeach
-                <button id="toggleTopbarBtn" type="button" class="topbar-toggle-btn" title="Masquer / afficher la barre du haut" aria-expanded="true">▲ Masquer</button>
-            </nav>
+    {{-- Menu latéral sombre (façon cPanel) : logo, pages, Paramètres et Quitter --}}
+    <aside id="cpSidebar" class="cp-sidebar orange-header-band no-print" aria-label="Menu principal">
+        <div class="cp-brand">
+            @php($logoSociete = \App\Support\Societe::logoUrl())
+            @if ($logoSociete)
+                <img class="slim-logo" src="{{ $logoSociete }}" alt="">
+            @else
+                <span class="cp-brand-carre" aria-hidden="true">UV</span>
+            @endif
+            <span class="cp-brand-nom">{{ \App\Support\Societe::nom() ?: 'Caisse UV' }}</span>
         </div>
-    </div>
+        <nav class="main-tabs cp-nav" role="tablist">
+            <span class="cp-nav-titre">Caisse</span>
+            @foreach ($navTabs as $tab)
+                <a class="main-tab {{ request()->routeIs($tab['route'], $tab['route'].'.*') ? 'active' : '' }}" href="{{ route($tab['route']) }}" role="tab"
+                   data-tab="{{ $tab['route'] }}" title="{{ $tab['label'] }}">
+                    <span class="cp-ico" aria-hidden="true">{{ $iconesMenu[$tab['route']] ?? '•' }}</span>
+                    <span class="cp-lib">{{ $tab['label'] }}</span>
+                    @if ($tab['count'] > 0)<span class="nav-count-badge">{{ $tab['count'] }}</span>@endif
+                </a>
+            @endforeach
+            <span class="cp-nav-titre">Compte</span>
+            <a class="cp-lien {{ $surParametres ? 'active' : '' }}" href="{{ $lienParametres }}" title="Paramètres">
+                <span class="cp-ico" aria-hidden="true">⚙️</span><span class="cp-lib">Paramètres</span>
+            </a>
+            <button type="button" class="cp-lien" onclick="window.print()" title="Imprimer">
+                <span class="cp-ico" aria-hidden="true">🖨️</span><span class="cp-lib">Imprimer</span>
+            </button>
+            <form method="post" action="{{ route('logout') }}">@csrf
+                <button type="submit" class="cp-lien" title="Quitter"><span class="cp-ico" aria-hidden="true">⏻</span><span class="cp-lib">Quitter</span></button>
+            </form>
+        </nav>
+        <button id="cpReduire" type="button" class="cp-reduire" title="Réduire / agrandir le menu" aria-expanded="true">«</button>
+    </aside>
+    <div id="cpVoile" class="cp-voile no-print" hidden></div>
 
+    <div class="cp-main">
+    {{-- Barre du haut : bouton menu (téléphone), journée, tête de pont, session, utilisateur --}}
+    <div class="cp-topbar orange-header-band no-print">
+        <button id="cpMenuBtn" type="button" class="cp-menu-btn" aria-controls="cpSidebar" aria-expanded="false" title="Menu">☰</button>
+        <header id="slimTopbar" class="slim-topbar">
+            <form class="slim-left" method="post" action="{{ route('context.update') }}">
+                @csrf
+                @unless ($authUser->isAgent())
+                    <input class="slim-control" type="date" name="journee" value="{{ $ctxJournee }}" onchange="this.form.submit()" aria-label="Journée" title="Journée">
+                @endunless
+                @if ($authUser->isScoped())
+                    <span class="slim-control" title="Tête de pont">{{ $ctxTdp?->nom ?? 'Aucune tête de pont' }}</span>
+                @else
+                    <select class="slim-control" name="tdp_id" onchange="this.form.submit()" aria-label="Tête de pont" title="Tête de pont">
+                        @forelse ($ctxTdps as $t)
+                            <option value="{{ $t->id }}" @selected($ctxTdp?->id === $t->id)>{{ $t->nom }}</option>
+                        @empty
+                            <option value="">Aucune tête de pont</option>
+                        @endforelse
+                    </select>
+                @endif
+                @if ($ctxOpen && $ctxStale)
+                    <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · {{ $ctxOpen->especesCloturees() ? 'Ouvrir la journée' : 'À clôturer' }}</a>
+                @elseif ($ctxOpen && $ctxOpen->especesCloturees())
+                    <a class="slim-session-pill closed" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Caisse comptée : opérations sans espèces seulement">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Espèces clôturées</a>
+                @elseif ($ctxOpen)
+                    <a class="slim-session-pill open" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Gérer les sessions">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Ouverte</a>
+                @elseif ($ctxTodaySession)
+                    <span class="slim-session-pill closed">Journée clôturée</span>
+                @else
+                    <span class="slim-session-pill closed">Aucune session</span>
+                @endif
+            </form>
+            <div class="slim-right">
+                <span class="cp-avatar" aria-hidden="true">{{ mb_strtoupper(mb_substr($authUser->nom, 0, 1)) }}</span>
+                <span class="slim-user">{{ $authUser->nom }} <small>{{ $authUser->roleLabel() }}</small></span>
+            </div>
+        </header>
+    </div>
     <div class="app-content-wrap">
         <div class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px">
             @yield('title') · {{ $ctxTdp?->label() }} · Journée {{ $ctxJournee }} · Imprimé le {{ now()->format('d/m/Y H:i') }}
@@ -124,29 +140,39 @@
             @yield('content')
         </div>
     </div>
+    </div>
 </div>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <script>
 (function () {
-  // Masquer / afficher la barre utilitaire du haut (préférence de l'appareil)
-  var bar = document.getElementById('slimTopbar');
-  var btn = document.getElementById('toggleTopbarBtn');
-  function apply(hidden) {
-    bar.classList.toggle('hidden', hidden);
-    btn.classList.toggle('collapsed', hidden);
-    btn.setAttribute('aria-expanded', hidden ? 'false' : 'true');
-    btn.textContent = hidden ? '▼ Barre' : '▲ Masquer';
+  // Menu latéral : réduit aux icônes (préférence de l'appareil) ; sur téléphone, ouvert par ☰ par-dessus la page
+  var html = document.documentElement;
+  var reduire = document.getElementById('cpReduire');
+  var menuBtn = document.getElementById('cpMenuBtn');
+  var voile = document.getElementById('cpVoile');
+  function appliquerReduit(r) {
+    html.classList.toggle('cp-reduit', r);
+    reduire.textContent = r ? '»' : '«';
+    reduire.setAttribute('aria-expanded', r ? 'false' : 'true');
   }
-  var saved = false;
-  try { saved = localStorage.getItem('caisse_hide_topbar') === '1'; } catch (e) {}
-  apply(saved);
-  btn.addEventListener('click', function () {
-    var next = !bar.classList.contains('hidden');
-    try { localStorage.setItem('caisse_hide_topbar', next ? '1' : '0'); } catch (e) {}
-    apply(next);
+  var reduit = false;
+  try { reduit = localStorage.getItem('caisse_menu_reduit') === '1'; } catch (e) {}
+  appliquerReduit(reduit);
+  reduire.addEventListener('click', function () {
+    var r = !html.classList.contains('cp-reduit');
+    try { localStorage.setItem('caisse_menu_reduit', r ? '1' : '0'); } catch (e) {}
+    appliquerReduit(r);
   });
+  function ouvrirMenu(o) {
+    html.classList.toggle('cp-menu-ouvert', o);
+    voile.hidden = !o;
+    menuBtn.setAttribute('aria-expanded', o ? 'true' : 'false');
+  }
+  menuBtn.addEventListener('click', function () { ouvrirMenu(!html.classList.contains('cp-menu-ouvert')); });
+  voile.addEventListener('click', function () { ouvrirMenu(false); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') ouvrirMenu(false); });
 
   // Message de confirmation (toast), comme dans l'application d'origine
   window.showToast = function (msg, type) {

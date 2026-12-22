@@ -418,9 +418,9 @@ class CaisseTest extends TestCase
             ->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
         $this->assertSame(150000, $this->sessionT1()->solde_ferm_especes);
 
-        // L'écran de saisie ne propose plus que les tuiles sans espèces
+        // L'écran de saisie ne propose plus que les tuiles sans espèces (tête de pont : l'achat payé par banque)
         $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('Espèces clôturées')
-            ->assertDontSee('data-tile-key="achat_uv:especes"', false)->assertSee('data-tile-key="achat_uv:credit"', false);
+            ->assertDontSee('data-tile-key="achat_uv:especes"', false)->assertSee('data-tile-key="achat_uv:banque"', false);
         $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('Espèces clôturées')->assertDontSee('data-open-dialog="closeSessionModal"', false);
 
         // Après 04:00 le lendemain : saisie bloquée jusqu'à l'ouverture de la journée
@@ -547,8 +547,9 @@ class CaisseTest extends TestCase
         $this->assertSame(['achat_uv', 'credit', 'en_attente'], [$op->type_op, $op->reglement, $op->statut]);
         $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee(route('operations.validate', $op), false);
 
-        // La tête de pont garde toutes les tuiles
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile-key="depot_caisse:especes"', false);
+        // La tête de pont n'a que ses trois boutons (achat espèces, retour remboursé, achat par banque)
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile-key="achat_uv:banque"', false)
+            ->assertDontSee('data-tile-key="depot_caisse:especes"', false);
         $this->actingAs($this->tdp)->post(route('operations.store'), ['tile' => 'depot_caisse:especes', 'montant' => '1000', 'montant_confirme' => '1000'])
             ->assertSessionHasNoErrors();
     }
@@ -572,7 +573,7 @@ class CaisseTest extends TestCase
         $page->assertSee('id="simpleForm"', false)->assertDontSee('id="opForm"', false)
             ->assertSee('data-tile="achat_uv:especes"', false)->assertSee('data-tile="depot_caisse:especes"', false)
             ->assertDontSee('data-tile="achat_uv:credit"', false)->assertSee('Valider');
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="achat_uv:credit"', false);
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="retour_uv:especes"', false)->assertDontSee('data-tile="achat_uv:credit"', false);
 
         // Envoi depuis l'interface simplifiée : en attente chez la tête de pont
         $this->op($this->agent, 'achat_uv:especes', 50000)->assertSessionHasNoErrors();

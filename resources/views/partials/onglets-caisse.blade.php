@@ -14,7 +14,9 @@
             <a class="mc-onglet {{ $actif === 'saisie' ? 'active' : '' }}" href="{{ route('saisie') }}">✍ Saisie</a>
             <a class="mc-onglet {{ $actif === 'operations' ? 'active' : '' }}" href="{{ route('validation') }}">📋 Opérations
                 <span id="mcNb" class="mc-nb" @if (!$nbAttente) hidden @endif>{{ $nbAttente }}</span></a>
-            <a class="mc-onglet {{ $actif === 'banque' ? 'active' : '' }}" href="{{ route('saisie', ['onglet' => 'banque']) }}">🏦 Banques</a>
+            @unless (auth()->user()->isTdp())
+                <a class="mc-onglet {{ $actif === 'banque' ? 'active' : '' }}" href="{{ route('saisie', ['onglet' => 'banque']) }}">🏦 Banques</a>
+            @endunless
         </nav>
     </div>
     <button type="button" class="mode-caisse-quitter no-print" data-mode-caisse-off>✕ Quitter le mode caisse</button>
@@ -25,7 +27,7 @@
         html.mode-caisse .orange-header-band, html.mode-caisse .stale-session-bar, html.mode-caisse .mc-entrer { display:none !important; }
         html.mode-caisse .app-content-wrap { padding-top:10px; }
         html.mode-caisse .mc-barre { display:block; margin-bottom:14px; }
-        html.mode-caisse .mc-onglets { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; }
+        html.mode-caisse .mc-onglets { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:12px; }
         .mc-onglet { display:flex; align-items:center; justify-content:center; gap:10px; min-height:72px; border:3px solid #000; border-radius:14px;
                      background:#fff; color:#000; font-size:21px; font-weight:800; text-decoration:none; white-space:nowrap; padding:0 8px; }
         @media (max-width: 820px) { .mc-onglet { font-size:18px; gap:6px; min-height:64px; } .mc-nb { min-width:30px; height:30px; font-size:18px; } }

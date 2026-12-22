@@ -81,7 +81,8 @@ class SaisieController extends Controller
         // sont dans l'onglet « Banques » ; l'onglet Saisie ne garde que les opérations courantes avec les PDV.
         $interfaceSimple = ($tdp?->saisieSimple() || $user->isCommercial()) && !$editing;
         $ongletBanque = false;
-        if ($interfaceSimple && $user->canManage()) {
+        // La tête de pont n'a que ses trois boutons (User::tuilesSaisie) : pas d'onglet « Banques »
+        if ($interfaceSimple && $user->canManage() && !$user->isTdp()) {
             $ongletBanque = $request->query('onglet') === 'banque';
             $tuiles = array_values(array_filter($tuiles, fn ($k) => in_array($k, Caisse::TUILES_BANQUE, true) === $ongletBanque));
         }

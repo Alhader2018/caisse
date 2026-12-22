@@ -73,7 +73,7 @@
                     <div class="sm-label-ligne">
                         <span class="sm-label">{{ ($ongletBanque ?? false) ? 'Banques, autre tête de pont, entrées et sorties de caisse' : "Type d'opération" }}</span>
                         {{-- Hors mode caisse (pas d'onglets en haut) : lien entre opérations courantes et opérations rares --}}
-                        @if ($user->canManage())
+                        @if ($user->canManage() && !$user->isTdp())
                             @if ($ongletBanque ?? false)
                                 <a class="sm-lien-onglet" href="{{ route('saisie') }}">← Opérations PDV</a>
                             @else
@@ -82,7 +82,8 @@
                         @endif
                     </div>
                     <input type="hidden" id="smType" name="tile" value="{{ $sel }}">
-                    <div class="sm-types" role="radiogroup" aria-label="Type d'opération" style="--sm-cols:{{ max(2, min(5, (int) ceil(count($tuiles) / 2))) }}">
+                    <div class="sm-types {{ count($tuiles) <= 3 ? 'sm-types-gros' : '' }}" role="radiogroup" aria-label="Type d'opération"
+                         style="--sm-cols:{{ count($tuiles) <= 3 ? max(1, count($tuiles)) : max(2, min(5, (int) ceil(count($tuiles) / 2))) }}">
                         @foreach ($tuiles as $cle)
                             @php
                                 $t = $tiles[$cle];
@@ -209,12 +210,21 @@
     .sm-sens-entre { background:#e8f0fe; color:#1a56db; }
     .sm-type.active .sm-sens { background:rgba(255,255,255,.22); color:#fff; }
     .sm-type-green { border-color:#1a7f37; }
-    .sm-type-red { border-color:#c62828; }
+    /* Achat en bleu, retour remboursé en rouge : la couleur se voit avant même de toucher le bouton */
+    .sm-type-blue { border-color:#1556c0; background:#eaf1fd; color:#0d3f91; }
+    .sm-type-red { border-color:#c62828; background:#fdecec; color:#8e1c1c; }
     .sm-type.active { background:#000; border-color:#000; color:#fff; box-shadow:0 0 0 3px var(--primary, #ff7900); }
     .sm-type-green.active { background:#1a7f37; border-color:#1a7f37; }
-    .sm-type-red.active { background:#c62828; border-color:#c62828; }
+    .sm-type-blue.active { background:#1556c0; border-color:#1556c0; color:#fff; }
+    .sm-type-red.active { background:#c62828; border-color:#c62828; color:#fff; }
     .sm-type.active small { color:#fff; }
-    @media (max-width: 640px) { .sm-types { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; } .sm-type { font-size:14px; } }
+    /* Trois types ou moins (tête de pont) : trois gros boutons sur une ligne */
+    .sm-types-gros .sm-type { min-height:92px; font-size:21px; gap:4px; border-width:3px; border-radius:14px; }
+    .sm-types-gros .sm-type small { font-size:14px; }
+    .sm-types-gros .sm-type-icone { font-size:28px; }
+    .sm-types-gros .sm-sens { font-size:12px; }
+    @media (max-width: 640px) { .sm-types { grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px; } .sm-type { font-size:14px; }
+        .sm-types-gros .sm-type { min-height:80px; font-size:16px; } .sm-types-gros .sm-type small { font-size:12px; } }
     .sm-soldes { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:16px; }
     .sm-solde { border:2px solid var(--border); border-radius:8px; padding:10px 14px; display:flex; flex-direction:column; gap:2px; background:var(--surface); }
     .sm-solde span { font-size:13px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:.04em; }
