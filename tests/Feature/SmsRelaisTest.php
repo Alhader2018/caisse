@@ -469,7 +469,7 @@ class SmsRelaisTest extends TestCase
         $this->assertSame(1, \App\Models\Operation::where('pdv_numero', '76000001')->count());
     }
 
-    public function test_panneau_sms_du_jour_sur_la_page_saisie(): void
+    public function test_sms_du_jour_hors_de_la_page_saisie(): void
     {
         $agent = User::factory()->create(['username' => 'agent', 'role' => 'agent_saisie', 'tete_de_pont_id' => $this->t1->id]);
         \App\Models\Commercial::create(['nom' => 'Boulaye Coulibaly', 'numero' => '78976000', 'actif' => true]);
@@ -485,10 +485,9 @@ class SmsRelaisTest extends TestCase
             ->assertJsonPath('sms.0.expediteur', '+22378976000')
             ->assertJsonPath('sms.0.recent', true);
 
-        // Panneau affiché à côté du formulaire (pas en modification ni dans la fenêtre de la page SMS)
+        // Plus de panneau « SMS du jour » sur la page Saisie : les SMS se traitent depuis la page SMS reçus
         $this->actingAs($agent)->get(route('saisie'))->assertOk()
-            ->assertSee('id="smsPanneau"', false)->assertSee('js/sms-panneau.js', false)->assertSee('js/sms-analyse.js', false);
-        $this->actingAs($agent)->get(route('saisie', ['embed' => 1]))->assertDontSee('id="smsPanneau"', false);
+            ->assertDontSee('id="smsPanneau"', false)->assertDontSee('js/sms-panneau.js', false)->assertDontSee('SMS du jour');
 
         // Proposition ouverte depuis la page SMS : saisie préremplie (type, PDV, montant, heure, référence)
         $html = $this->actingAs($agent)->get('/saisie?embed=1&type_op=retour_uv&reglement=especes&pdv=90967657&montant=280000&heure=09:58&ref=MP1')->getContent();
