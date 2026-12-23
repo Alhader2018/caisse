@@ -6,6 +6,9 @@
     // Espèces de la veille clôturées : la session du jour peut être ouverte (celle de la veille est alors fermée)
     $canOpen = $canManage && !$todaySession && (!$open || $open->especesCloturees());
     $canCloseEsp = $canManage && $open && !$open->especesCloturees();
+    // Espèces comptées : la tête de pont peut bloquer la journée (la suite part sur la journée suivante)
+    $canBloquer = $canManage && $open && $open->especesCloturees() && $open->journeeIso() <= $today;
+    $lendemain = $open ? max(\Illuminate\Support\Carbon::parse($open->journeeIso())->addDay()->toDateString(), $today) : null;
     $fmtEcart = function ($v) {
         if ($v === null) return '<span class="cell-sub">—</span>';
         return '<strong style="color:' . ($v === 0 ? 'var(--ok)' : 'var(--danger)') . '">' . e($v === 0 ? '0 F' : fcfa($v, true)) . '</strong>';
@@ -15,7 +18,7 @@
     <div class="section-header">
         <div>
             <h2>Sessions de caisse</h2>
-            <p class="hint" style="margin:2px 0 0">Une seule session par jour : ouvrez-la le matin avec les soldes d'ouverture (espèces et UV). Le soir, clôturez <strong>les espèces</strong> (comptage de la caisse) ; les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture du lendemain, qui ferme la session.</p>
+            <p class="hint" style="margin:2px 0 0">Une seule session par jour : ouvrez-la le matin avec les soldes d'ouverture (espèces et UV). Le soir, clôturez <strong>les espèces</strong> (comptage de la caisse) ; les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture du lendemain, qui ferme la session. Ou bien <strong>🔒 bloquez la journée</strong> : elle est figée et la suite (même depuis la maison) part sur la journée suivante.</p>
         </div>
         <form class="no-print" method="get" action="{{ route('sessions') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <select name="scope" style="width:auto" onchange="this.form.submit()">
@@ -52,7 +55,9 @@
                         <span>Opérations : <strong>{{ $openSummary['ops_count'] }}</strong></span>
                         @if ($pendingCount > 0)<span>En attente : <strong style="color:var(--warning)">{{ $pendingCount }}</strong></span>@endif
                     </div>
-                    @if ($open->journeeIso() !== $today)
+                    @if ($open->journeeIso() > $today)
+                        <div class="field-helper" style="margin-top:6px">Journée précédente bloquée : les opérations sont enregistrées sur la journée du {{ \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y') }}, ouverte à l'avance avec les soldes reportés.</div>
+                    @elseif ($open->journeeIso() !== $today)
                         @if ($open->especesCloturees())
                             <div class="field-helper" style="margin-top:6px">Ouvrez la session du {{ $today }} : celle du {{ $open->journeeIso() }} sera fermée automatiquement (stock UV théorique{{ $pendingCount > 0 ? ' — validez d\'abord les opérations en attente' : '' }}).</div>
                         @else
@@ -63,6 +68,13 @@
                 <div class="session-banner-actions">
                     <a class="btn btn-sm" href="{{ route('sessions.fiche', $open) }}" target="_blank" rel="noopener">Imprimer la fiche</a>
                     @if ($canCloseEsp)<button type="button" class="btn btn-sm btn-danger" data-open-dialog="closeSessionModal">Clôturer les espèces</button>@endif
+                    @if ($canBloquer)
+                        <form method="post" action="{{ route('sessions.bloquer', $open) }}" class="inline-form"
+                              onsubmit="return confirm('Bloquer la journée du {{ \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y') }} ?\n\nPlus aucune saisie ne sera possible sur cette journée. Les opérations suivantes (même ce soir depuis la maison) iront sur la journée du {{ \Illuminate\Support\Carbon::parse($lendemain)->format('d/m/Y') }}, ouverte avec les soldes reportés.')">
+                            @csrf
+                            <button type="submit" class="btn btn-sm btn-danger" title="La suite des opérations part sur la journée suivante">🔒 Bloquer la journée</button>
+                        </form>
+                    @endif
                     @if ($canOpen)<button type="button" class="btn btn-sm btn-primary" data-open-dialog="openSessionModal">Ouvrir la session du jour</button>@endif
                 </div>
             </div>
@@ -230,6 +242,12 @@
                     <label for="closeSessionNote">Observation de fermeture <span class="hint" style="margin:0">(obligatoire s'il y a un écart)</span></label>
                     <input id="closeSessionNote" name="note" type="text" maxlength="1000" placeholder="Ex. RAS, écart expliqué…" value="{{ old('note') }}">
                 </div>
+                <label class="bloquer-choix" style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px">
+                    <input type="checkbox" name="bloquer" value="1" @checked(old('bloquer')) style="margin-top:3px">
+                    <span><strong>🔒 Bloquer aussi la journée</strong> : plus aucune saisie sur le {{ \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y') }}.
+                        Les opérations faites ensuite, même ce soir depuis la maison, iront sur la journée du {{ \Illuminate\Support\Carbon::parse($lendemain)->format('d/m/Y') }}
+                        @if ($pendingCount > 0)<em>(validez d'abord les {{ $pendingCount }} opération(s) en attente)</em>@endif</span>
+                </label>
                 <div class="form-actions" style="margin-top:16px">
                     <button type="submit" class="btn btn-danger">Clôturer les espèces</button>
                     <button type="button" class="btn" data-close>Annuler</button>

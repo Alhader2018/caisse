@@ -397,6 +397,53 @@ class CaisseTest extends TestCase
         $this->assertNull($s->ecart_uv);
     }
 
+    public function test_la_tete_de_pont_bloque_sa_journee_et_continue_sur_le_lendemain(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->tdp, 'achat_uv:especes', 50000);
+        $this->op($this->agent, 'achat_uv:credit', 20000, '76000002');
+        $jour = $this->sessionT1();
+
+        // Avant la clôture des espèces : refusé
+        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error', fn ($m) => str_contains($m, 'Clôturez d'));
+        $this->close($this->tdp, 150000, 0)->assertSessionMissing('error');
+        // Saisie en attente : à valider d'abord ; l'agent ne peut pas bloquer
+        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error', fn ($m) => str_contains($m, 'en attente'));
+        $this->actingAs($this->agent)->post(route('sessions.bloquer', $jour))->assertForbidden();
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('Bloquer la journée');
+        $this->actingAs($this->tdp)->post(route('operations.validate', Operation::where('statut', 'en_attente')->firstOrFail()));
+
+        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour), ['retour' => 'saisie'])
+            ->assertRedirect(route('saisie'))->assertSessionHas('success', fn ($m) => str_contains($m, '30/11/2026'));
+        $jour->refresh();
+        $demain = $this->sessionT1();
+        $this->assertSame('fermee', $jour->statut);
+        $this->assertSame(['2026-11-30', 'ouverte', 150000, 930000, $jour->id],
+            [$demain->journeeIso(), $demain->statut, (int) $demain->solde_ouv_especes, (int) $demain->solde_ouv_uv, (int) $demain->previous_session_id]);
+
+        // Le soir, depuis la maison : toutes les opérations (espèces comprises) vont sur le lendemain
+        $this->op($this->tdp, 'achat_uv:especes', 10000)->assertSessionMissing('error');
+        $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Journée précédente bloquée')->assertDontSee('🔒 Bloquer la journée');
+        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error');
+
+        // Le lendemain matin : la saisie continue sans nouvelle ouverture
+        Carbon::setTestNow('2026-11-30 08:00:00');
+        $this->open($this->tdp, 160000, 930000)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà ouverte'));
+        $this->op($this->tdp, 'achat_uv:especes', 5000)->assertSessionMissing('error');
+        $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
+    }
+
+    public function test_cloture_des_especes_avec_blocage_de_la_journee(): void
+    {
+        $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->tdp, 'achat_uv:especes', 50000);
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('name="bloquer"', false);
+        $this->actingAs($this->tdp)->post(route('sessions.close', $this->sessionT1()), ['solde_ferm_especes' => '150000', 'confirm' => '1', 'bloquer' => '1'])
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'bloquée'));
+        $this->assertSame(['2026-11-30', 150000], [$this->sessionT1()->journeeIso(), (int) $this->sessionT1()->solde_ouv_especes]);
+    }
+
     public function test_cloture_des_especes_seulement_puis_fermeture_a_l_ouverture_suivante(): void
     {
         $this->open($this->tdp, 100000, 1000000);

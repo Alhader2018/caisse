@@ -99,6 +99,7 @@ Route::middleware(['auth', 'role'])->group(function () {
 
         Route::post('/sessions/ouvrir', [SessionController::class, 'open'])->name('sessions.open');
         Route::post('/sessions/{session}/cloturer', [SessionController::class, 'close'])->name('sessions.close');
+        Route::post('/sessions/{session}/bloquer', [SessionController::class, 'bloquer'])->name('sessions.bloquer');
     });
 
     Route::middleware('role:admin,tete_de_pont,consulter')->group(function () {

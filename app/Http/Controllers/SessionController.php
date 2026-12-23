@@ -84,8 +84,33 @@ class SessionController extends Controller
             throw new CaisseException('Cochez la confirmation : la clôture des espèces est définitive pour la journée.');
         }
         $s = $this->caisse->closeSession($request->user(), $session, $esp, $request->input('note'));
-        return redirect()->route('sessions')->with('success', "Espèces du {$s->journeeIso()} clôturées. Écart espèces : " . Caisse::formatF((int) $s->ecart_especes, true)
-            . '. Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu\'à l\'ouverture de la journée suivante.');
+        $msg = "Espèces du {$s->journeeIso()} clôturées. Écart espèces : " . Caisse::formatF((int) $s->ecart_especes, true) . '.';
+        // Case « Bloquer aussi la journée » : la suite (même depuis la maison) part sur la journée suivante
+        if ($request->boolean('bloquer')) {
+            try {
+                $n = $this->caisse->bloquerJournee($request->user(), $s);
+                return redirect()->route('sessions')->with('success', $msg . ' ' . $this->messageBloquee($s->journeeIso(), $n->journeeIso()));
+            } catch (CaisseException $e) {
+                return redirect()->route('sessions')->with('error', $msg . ' Journée non bloquée : ' . $e->getMessage());
+            }
+        }
+        return redirect()->route('sessions')->with('success', $msg
+            . ' Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu\'à l\'ouverture de la journée suivante.');
+    }
+
+    /** Tête de pont : bloquer la journée (espèces déjà clôturées) ; la saisie continue sur la journée suivante. */
+    public function bloquer(Request $request, SessionCaisse $session)
+    {
+        $journee = $session->journeeIso();
+        $n = $this->caisse->bloquerJournee($request->user(), $session);
+        $retour = $request->input('retour') === 'saisie' ? 'saisie' : 'sessions';
+        return redirect()->route($retour)->with('success', $this->messageBloquee($journee, $n->journeeIso()));
+    }
+
+    private function messageBloquee(string $journee, string $suivante): string
+    {
+        $f = fn ($d) => \Illuminate\Support\Carbon::parse($d)->format('d/m/Y');
+        return "Journée du {$f($journee)} bloquée : plus aucune saisie possible sur cette journée. Les opérations suivantes (même ce soir depuis la maison) sont enregistrées sur la journée du {$f($suivante)}, déjà ouverte.";
     }
 
     /**
