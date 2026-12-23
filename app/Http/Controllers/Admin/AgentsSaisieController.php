@@ -44,6 +44,19 @@ class AgentsSaisieController extends Controller
         return redirect()->route('admin.agents')->with('success', "Écran de Saisie : {$libelle}.");
     }
 
+    /** Banques proposées à la tête de pont dans « Achat › Payé par › Banque ». */
+    public function updateBanques(Request $request)
+    {
+        $tdp = $this->tdp($request);
+        abort_unless($tdp, 404);
+        $data = $request->validate(['banques' => ['nullable', 'string', 'max:2000']]);
+        $tdp->ecrireBanques(preg_split('/\R/', (string) ($data['banques'] ?? '')));
+        $liste = $tdp->banques();
+        AuditLog::record($request->user(), 'tdp.banques', 'tete_de_pont', $tdp->id,
+            "Banques de {$tdp->label()} : " . ($liste ? implode(', ', $liste) : 'aucune'), [], $tdp->id);
+        return redirect()->route('admin.agents')->with('success', count($liste) . ' banque(s) proposée(s) dans la saisie.');
+    }
+
     public function update(Request $request, User $agent)
     {
         $tdp = $this->tdp($request);

@@ -72,6 +72,19 @@ class TeteDePont extends Model
         return $this->saisie_interface === 'simple';
     }
 
+    /** Banques proposées dans « Achat › Payé par › Banque » (Paramètres › Écran de saisie), une par ligne. */
+    public function banques(): array
+    {
+        $texte = (string) Parametre::lire("banques_tdp_{$this->id}", '');
+        return array_values(array_unique(array_filter(array_map('trim', preg_split('/\R/', $texte)), fn ($b) => $b !== '')));
+    }
+
+    public function ecrireBanques(array $banques): void
+    {
+        $propres = array_values(array_unique(array_filter(array_map(fn ($b) => mb_substr(trim((string) $b), 0, 60), $banques), fn ($b) => $b !== '')));
+        Parametre::ecrire("banques_tdp_{$this->id}", implode("\n", array_slice($propres, 0, 30)));
+    }
+
     protected function casts(): array
     {
         return ['actif' => 'boolean', 'ticket_auto' => 'boolean', 'ticket_tiroir' => 'boolean', 'ticket_largeur' => 'integer', 'ticket_copies' => 'integer', 'ticket_mise_en_page' => 'array', 'types_pdv' => 'array'];

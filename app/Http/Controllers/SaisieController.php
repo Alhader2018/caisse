@@ -79,10 +79,16 @@ class SaisieController extends Controller
         }
         // Écran simplifié de la tête de pont : les opérations rares (banque, autre TDP, entrées / sorties de caisse)
         // sont dans l'onglet « Banques » ; l'onglet Saisie ne garde que les opérations courantes avec les PDV.
-        $interfaceSimple = ($tdp?->saisieSimple() || $user->isCommercial()) && !$editing;
+        // Tête de pont : toujours l'écran simplifié, deux boutons Achat / Retour (« Payé par » espèces, banque, autre TDP) ;
+        // les autres types d'opération sont derrière le lien « Autres opérations ».
+        $modeTdp = $user->isTdp() && !$editing;
+        $interfaceSimple = ($tdp?->saisieSimple() || $user->isCommercial() || $modeTdp) && !$editing;
         $ongletBanque = false;
-        // La tête de pont n'a que ses trois boutons (User::tuilesSaisie) : pas d'onglet « Banques »
-        if ($interfaceSimple && $user->canManage() && !$user->isTdp()) {
+        $ongletAutres = false;
+        if ($modeTdp) {
+            $ongletAutres = $request->query('onglet') === 'autres';
+            $tuiles = array_values(array_filter($tuiles, fn ($k) => in_array($k, Caisse::TUILES_TDP, true) !== $ongletAutres));
+        } elseif ($interfaceSimple && $user->canManage()) {
             $ongletBanque = $request->query('onglet') === 'banque';
             $tuiles = array_values(array_filter($tuiles, fn ($k) => in_array($k, Caisse::TUILES_BANQUE, true) === $ongletBanque));
         }
@@ -114,6 +120,9 @@ class SaisieController extends Controller
             // (motif, heure, référence…)
             'interfaceSimple' => $interfaceSimple,
             'ongletBanque' => $ongletBanque,
+            'ongletAutres' => $ongletAutres,
+            'boutonsTdp' => $modeTdp && !$ongletAutres,
+            'banques' => $tdp ? $tdp->banques() : [],
             'portefeuille' => $portefeuille,
             'otherTdps' => $otherTdps,
             'clientData' => [

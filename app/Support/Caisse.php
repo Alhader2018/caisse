@@ -151,8 +151,19 @@ final class Caisse
     /** Opérations rares de la tête de pont (banque, autre TDP, entrées / sorties de caisse) : onglet « Banques ». */
     public const TUILES_BANQUE = ['appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
 
-    /** Saisie de la tête de pont : trois boutons seulement (achat en espèces, retour remboursé, achat payé par banque). */
-    public const TUILES_TDP = ['achat_uv:especes', 'retour_uv:especes', 'achat_uv:banque'];
+    /**
+     * Saisie de la tête de pont : deux boutons, Achat (bleu) et Retour (rouge). L'achat est « payé par » espèces,
+     * banque (au choix dans la liste des banques) ou une autre tête de pont (envoi d'UV). Les autres types sont
+     * derrière le lien « Autres opérations ».
+     */
+    public const TUILES_TDP = ['achat_uv:especes', 'achat_uv:banque', 'envoi_uv:banque', 'retour_uv:especes'];
+
+    /** « Payé par » du bouton Achat de la tête de pont : clé => [tuile, libellé, icône]. */
+    public const ACHAT_TDP_PAYE_PAR = [
+        'especes' => ['achat_uv:especes', 'Espèces', '💵'],
+        'banque'  => ['achat_uv:banque', 'Banque', '🏦'],
+        'tdp'     => ['envoi_uv:banque', 'Autre TDP', '🔁'],
+    ];
 
     public const TILE_ICONES = [
         'achat_uv:especes'          => ['icone' => '🛒', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', '💵 payé']],

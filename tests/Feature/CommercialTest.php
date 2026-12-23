@@ -104,28 +104,38 @@ class CommercialTest extends TestCase
         $this->actingAs($this->com)->getJson(route('validation.compte'))->assertForbidden();
     }
 
-    public function test_saisie_de_la_tete_de_pont_limitee_a_trois_boutons(): void
+    public function test_saisie_de_la_tete_de_pont_achat_et_retour(): void
     {
-        $this->t1->update(['saisie_interface' => 'simple']);
-        $page = $this->actingAs($this->tdp)->get(route('saisie'))->assertOk();
-        foreach (['achat_uv:especes', 'retour_uv:especes', 'achat_uv:banque'] as $cle) {
-            $page->assertSee('data-tile="' . $cle . '"', false);
-        }
-        foreach (['achat_uv:credit', 'retour_uv:reglement_dette', 'depot_caisse:especes', 'appro_uv:banque'] as $cle) {
-            $page->assertDontSee('data-tile="' . $cle . '"', false);
-        }
-        // Achat en bleu, retour en rouge ; plus d'onglet « Banques »
-        $page->assertSee('sm-type sm-type-blue', false)->assertSee('sm-type sm-type-red', false)->assertDontSee('🏦 Banques');
-        $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'banque']))->assertOk()
-            ->assertSee('data-tile="achat_uv:banque"', false)->assertDontSee('data-tile="depot_caisse:especes"', false);
+        // Banques choisies dans Paramètres › Écran de saisie
+        $this->actingAs($this->tdp)->put(route('admin.agents.banques'), ['banques' => "BDM\n  BOA \n\nBDM"])->assertRedirect(route('admin.agents'));
+        $this->assertSame(['BDM', 'BOA'], $this->t1->fresh()->banques());
 
-        // Achat payé par banque : stock UV −, caisse inchangée
+        $page = $this->actingAs($this->tdp)->get(route('saisie'))->assertOk();
+        // Deux boutons : Achat (bleu) et Retour (rouge) ; Achat « payé par » espèces, banque ou autre TDP
+        $page->assertSee('data-groupe="achat"', false)->assertSee('data-groupe="retour"', false)
+            ->assertSee('sm-type sm-type-blue', false)->assertSee('sm-type sm-type-red', false)
+            ->assertSee('data-paye="especes"', false)->assertSee('data-paye="banque"', false)->assertSee('data-paye="tdp"', false)
+            ->assertSee('<option value="BOA"', false)->assertSee('id="smSoldes"', false)
+            ->assertDontSee('data-tile="achat_uv:credit"', false)->assertDontSee('🏦 Banques');
+        // Lien « Autres opérations » : les autres types
+        $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'autres']))->assertOk()
+            ->assertSee('data-tile="achat_uv:credit"', false)->assertSee('data-tile="depot_caisse:especes"', false)
+            ->assertDontSee('data-tile="achat_uv:especes"', false)->assertSee('name="onglet" value="autres"', false);
+
+        // Achat payé par banque : la banque est gardée, stock UV −, caisse inchangée
         $this->actingAs($this->tdp)->post(route('operations.store'), [
-            'tile' => 'achat_uv:banque', 'montant' => '200000', 'montant_confirme' => '200000', 'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001',
+            'tile' => 'achat_uv:banque', 'montant' => '200000', 'montant_confirme' => '200000', 'compte_libelle' => 'BOA',
+            'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001',
         ])->assertSessionHasNoErrors();
         $op = Operation::latest('id')->firstOrFail();
-        $this->assertSame(['achat_uv', 'banque'], [$op->type_op, $op->reglement]);
+        $this->assertSame(['achat_uv', 'banque', 'BOA'], [$op->type_op, $op->reglement, $op->compte_libelle]);
+        $this->assertStringContainsString('BOA', $op->target());
         $this->assertSame([0, -200000, 0], \App\Support\Caisse::deltas('achat_uv', 'banque', 200000));
+
+        // Depuis « Autres opérations », on y revient après l'enregistrement
+        $this->actingAs($this->tdp)->post(route('operations.store'), [
+            'tile' => 'apport_caisse:especes', 'montant' => '200000', 'montant_confirme' => '200000', 'onglet' => 'autres',
+        ])->assertRedirect(route('saisie', ['onglet' => 'autres']));
     }
 
     public function test_sans_mode_caisse_le_ticket_suit_le_reglage_de_la_tete_de_pont(): void
