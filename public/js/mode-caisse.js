@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   var root = document.documentElement;
-  var barre = document.querySelector('.mc-barre');
+  var barre = document.querySelector('.pos-onglets') || document.querySelector('.mc-barre');
   var nb = document.getElementById('mcNb');
   var surValidation = !!document.getElementById('valLive');
 
@@ -33,7 +33,7 @@
   if (surValidation || !barre || !window.fetch) return;
   var dernier = nb ? parseInt(nb.textContent, 10) || 0 : 0;
   setInterval(function () {
-    if (document.hidden || !actif()) return;
+    if (document.hidden || (!actif() && !root.classList.contains('tdp-pos'))) return;
     fetch(barre.dataset.compteUrl, { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } })
       .then(function (r) { return r.ok && !r.redirected ? r.json() : null; })
       .then(function (j) {

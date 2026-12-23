@@ -87,7 +87,7 @@ class CommercialTest extends TestCase
 
         $page = $this->actingAs($this->tdp)->get(route('validation'))->assertOk();
         $page->assertSee('Mode caisse')->assertSee('data-c-par="Awa · ' . fpdv('77000000') . '"', false)
-            ->assertSee(route('saisie'), false)->assertSee('📋 Opérations');
+            ->assertSee(route('saisie'), false)->assertSee('class="pos-onglet active"', false)->assertSee('Opérations');
 
         $this->actingAs($this->tdp)->postJson(route('operations.validate', $op), ['imprimer' => '1'])
             ->assertOk()->assertJsonPath('ok', true)
@@ -100,7 +100,7 @@ class CommercialTest extends TestCase
         $this->saisir($this->com, 300000);
         $this->saisir($this->com2, 450000, '76000002');
         $this->actingAs($this->tdp)->getJson(route('validation.compte'))->assertOk()->assertJsonPath('en_attente', 2);
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('✍ Saisie')->assertSee('id="mcNb"', false);
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('pos-onglets', false)->assertSee('id="mcNb"', false);
         $this->actingAs($this->com)->getJson(route('validation.compte'))->assertForbidden();
     }
 
@@ -111,26 +111,27 @@ class CommercialTest extends TestCase
         $this->assertSame(['BDM', 'BOA'], $this->t1->fresh()->banques());
 
         $page = $this->actingAs($this->tdp)->get(route('saisie'))->assertOk();
-        // Deux boutons : Achat (bleu) et Retour (rouge) ; Achat « payé par » espèces, banque ou autre TDP
-        $page->assertSee('data-groupe="achat"', false)->assertSee('data-groupe="retour"', false)
-            ->assertSee('sm-type sm-type-blue', false)->assertSee('sm-type sm-type-red', false)
-            ->assertSee('data-paye="especes"', false)->assertSee('data-paye="banque"', false)->assertSee('data-paye="tdp"', false)
-            ->assertSee('<option value="BOA"', false)->assertSee('id="smSoldes"', false)
+        // Trois boutons : Achat (bleu), Retour (rouge), Banque (vert, nom de la banque d'un clic) ; plus d'« Autre TDP »
+        $page->assertSee('sm-type sm-type-blue', false)->assertSee('sm-type sm-type-red', false)->assertSee('sm-type sm-type-green', false)
+            ->assertSee('data-tile="achat_uv:especes"', false)->assertSee('data-tile="retour_uv:especes"', false)->assertSee('data-tile="appro_uv:especes"', false)
+            ->assertSee('data-banque="BOA"', false)->assertDontSee('Autre TDP')
+            ->assertSee('id="smSoldes"', false)
             ->assertDontSee('data-tile="achat_uv:credit"', false)->assertDontSee('🏦 Banques');
         // Lien « Autres opérations » : les autres types
         $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'autres']))->assertOk()
             ->assertSee('data-tile="achat_uv:credit"', false)->assertSee('data-tile="depot_caisse:especes"', false)
             ->assertDontSee('data-tile="achat_uv:especes"', false)->assertSee('name="onglet" value="autres"', false);
 
-        // Achat payé par banque : la banque est gardée, stock UV −, caisse inchangée
+        // Achat d'UV à la banque payé en espèces : sans téléphone, la banque est gardée, caisse −, stock UV +
+        $avant = app(\App\Services\CaisseService::class)->available(\App\Models\SessionCaisse::where('tete_de_pont_id', $this->t1->id)->where('statut', 'ouverte')->firstOrFail());
         $this->actingAs($this->tdp)->post(route('operations.store'), [
-            'tile' => 'achat_uv:banque', 'montant' => '200000', 'montant_confirme' => '200000', 'compte_libelle' => 'BOA',
-            'pdv_numero' => '76000001', 'pdv_nouveau_confirme' => '76000001',
-        ])->assertSessionHasNoErrors();
+            'tile' => 'appro_uv:especes', 'montant' => '200000', 'montant_confirme' => '200000', 'compte_libelle' => 'BOA',
+        ])->assertSessionHasNoErrors()->assertSessionMissing('error');
         $op = Operation::latest('id')->firstOrFail();
-        $this->assertSame(['achat_uv', 'banque', 'BOA'], [$op->type_op, $op->reglement, $op->compte_libelle]);
-        $this->assertStringContainsString('BOA', $op->target());
-        $this->assertSame([0, -200000, 0], \App\Support\Caisse::deltas('achat_uv', 'banque', 200000));
+        $this->assertSame(['appro_uv', 'especes', 'BOA', 'validee'], [$op->type_op, $op->reglement, $op->compte_libelle, $op->statut]);
+        $this->assertSame([-200000, 200000, 0], \App\Support\Caisse::deltas('appro_uv', 'especes', 200000));
+        $apres = app(\App\Services\CaisseService::class)->available(\App\Models\SessionCaisse::where('tete_de_pont_id', $this->t1->id)->where('statut', 'ouverte')->firstOrFail());
+        $this->assertSame([$avant['especes'] - 200000, $avant['uv'] + 200000], [$apres['especes'], $apres['uv']]);
 
         // Depuis « Autres opérations », on y revient après l'enregistrement
         $this->actingAs($this->tdp)->post(route('operations.store'), [

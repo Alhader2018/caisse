@@ -119,6 +119,10 @@ final class Caisse
             'compte_label' => 'Origine / compte', 'compte_placeholder' => 'Ex. Opérateur, TDP-02…', 'default_compte' => 'Opérateur / Autre TDP',
             'description' => "Approvisionnement du stock d'UV reçu de l'opérateur, la banque ou une autre tête de pont.",
             'impacts' => [['Caisse : inchangée', 'neutral'], ['Stock UV +', 'up']]],
+        'appro_uv:especes' => ['row' => 2, 'title' => 'Achat à la banque', 'subtitle' => 'payé en espèces', 'accent' => 'blue', 'type_op' => 'appro_uv', 'reglement' => 'especes', 'needs_pdv' => false,
+            'compte_label' => 'Banque', 'compte_placeholder' => 'Ex. BDM, BOA…', 'default_compte' => 'Banque',
+            'description' => "La tête de pont achète des UV à la banque et paie en espèces.",
+            'impacts' => [['Caisse −', 'down'], ['Stock UV +', 'up']]],
         'envoi_uv:banque' => ['row' => 2, 'title' => "Envoi d'UV", 'subtitle' => '', 'accent' => 'none', 'type_op' => 'envoi_uv', 'reglement' => 'banque', 'needs_pdv' => false,
             'compte_label' => 'Destination / compte', 'compte_placeholder' => 'Ex. TDP-02, Opérateur…', 'default_compte' => 'Autre TDP / Opérateur',
             'description' => "Transfert d'UV sortant vers une autre tête de pont ou l'opérateur (hors vente PDV).",
@@ -149,21 +153,15 @@ final class Caisse
     }
 
     /** Opérations rares de la tête de pont (banque, autre TDP, entrées / sorties de caisse) : onglet « Banques ». */
-    public const TUILES_BANQUE = ['appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
+    public const TUILES_BANQUE = ['appro_uv:especes', 'appro_uv:banque', 'envoi_uv:banque', 'depot_caisse:especes', 'apport_caisse:especes'];
 
     /**
-     * Saisie de la tête de pont : deux boutons, Achat (bleu) et Retour (rouge). L'achat est « payé par » espèces,
-     * banque (au choix dans la liste des banques) ou une autre tête de pont (envoi d'UV). Les autres types sont
-     * derrière le lien « Autres opérations ».
+     * Saisie de la tête de pont : trois gros boutons, Achat (bleu : un PDV ou une autre tête de pont, reconnue à son
+     * numéro, achète des UV), Retour (rouge) et Banque (vert : la tête de pont achète des UV à la banque en espèces).
+     * Les autres types sont derrière le lien « Autres opérations ».
      */
-    public const TUILES_TDP = ['achat_uv:especes', 'achat_uv:banque', 'envoi_uv:banque', 'retour_uv:especes'];
+    public const TUILES_TDP = ['achat_uv:especes', 'appro_uv:especes', 'retour_uv:especes'];
 
-    /** « Payé par » du bouton Achat de la tête de pont : clé => [tuile, libellé, icône]. */
-    public const ACHAT_TDP_PAYE_PAR = [
-        'especes' => ['achat_uv:especes', 'Espèces', '💵'],
-        'banque'  => ['achat_uv:banque', 'Banque', '🏦'],
-        'tdp'     => ['envoi_uv:banque', 'Autre TDP', '🔁'],
-    ];
 
     public const TILE_ICONES = [
         'achat_uv:especes'          => ['icone' => '🛒', 'fleche' => 'sort',  'sens' => ['UV', 'PDV', '💵 payé']],
@@ -173,6 +171,7 @@ final class Caisse
         'retour_uv:reglement_dette' => ['icone' => '↩️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'dette −']],
         'annulation_uv:aucun'       => ['icone' => '♻️', 'fleche' => 'entre', 'sens' => ['PDV', 'UV', 'doublon']],
         'reglement_especes:especes' => ['icone' => '💰', 'fleche' => 'entre', 'sens' => ['PDV', '💵', 'dette −']],
+        'appro_uv:especes'          => ['icone' => '🏦', 'fleche' => 'entre', 'sens' => ['💵', 'UV', 'banque']],
         'appro_uv:banque'           => ['icone' => '📥', 'fleche' => 'entre', 'sens' => ['Opérateur', 'UV', '']],
         'envoi_uv:banque'           => ['icone' => '📤', 'fleche' => 'sort',  'sens' => ['UV', 'Autre TDP', '']],
         'depot_caisse:especes'      => ['icone' => '🏦', 'fleche' => 'sort',  'sens' => ['💵', 'Banque', '']],
@@ -232,6 +231,7 @@ final class Caisse
             $type === 'retour_uv' && $reglement === 'especes' => 'Remboursé en espèces',
             $type === 'retour_uv' && $reglement === 'reglement_dette' => 'Paiement en UV',
             $type === 'annulation_uv' => 'Annule un doublon',
+            $type === 'appro_uv' && $reglement === 'especes' => 'Payé en espèces',
             in_array($type, ['appro_uv', 'envoi_uv'], true) => 'UV / Transfert',
             default => 'Espèces',
         };
@@ -277,8 +277,14 @@ final class Caisse
             case 'apport_caisse':
                 $caisse = $m;
                 break;
-            case 'annulation_uv':
             case 'appro_uv':
+                $uv = $m;
+                // Achat d'UV à la banque payé en espèces
+                if ($reglement === 'especes') {
+                    $caisse = -$m;
+                }
+                break;
+            case 'annulation_uv':
                 $uv = $m;
                 break;
             case 'envoi_uv':

@@ -2744,3 +2744,27 @@ html.cp-reduit .cp-nav-titre + * { margin-top: 8px; }
   .cp-shell { display: block; }
   .cp-shell .app-content-wrap { max-width: 100%; margin: 0; padding: 0; }
 }
+
+/* ==================== Tête de pont : trois gros onglets façon caisse (Saisie / Opérations / Session) ==================== */
+.pos-onglets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 0 0 14px; }
+.pos-onglet { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 72px; padding: 0 8px; border: 3px solid #1d2b3a; border-radius: 14px;
+  background: #fff; color: #1d2b3a; font-size: 22px; font-weight: 800; text-decoration: none; white-space: nowrap; }
+.pos-onglet:hover { background: #f4f7fb; }
+.pos-onglet.active { background: #1d2b3a; color: #fff; box-shadow: 0 0 0 3px var(--primary, #ff7900); }
+.pos-onglet .mc-nb { min-width: 36px; height: 36px; padding: 0 10px; border-radius: 999px; background: var(--primary, #ff7900); color: #fff;
+  display: inline-flex; align-items: center; justify-content: center; font-size: 20px; }
+.pos-onglet .mc-nb[hidden] { display: none; }
+@media (max-width: 640px) {
+  .pos-onglets { gap: 6px; }
+  .pos-onglet { min-height: 58px; font-size: 16px; gap: 5px; border-width: 2px; border-radius: 10px; }
+  .pos-onglet .mc-nb { min-width: 26px; height: 26px; font-size: 14px; padding: 0 6px; }
+}
+/* Le menu latéral de la tête de pont devient un tiroir « ☰ » (pages moins courantes : Demandes, PDV, Bilan, Paramètres…) */
+html.tdp-pos .cp-sidebar { position: fixed; left: 0; top: 0; bottom: 0; width: 260px; flex-basis: 260px; transform: translateX(-100%); transition: transform .18s; box-shadow: 4px 0 18px rgba(0, 0, 0, .25); }
+html.tdp-pos.cp-menu-ouvert .cp-sidebar { transform: none; }
+html.tdp-pos .cp-brand-nom, html.tdp-pos .cp-lib, html.tdp-pos .cp-nav-titre { display: initial; }
+html.tdp-pos .cp-nav .main-tab, html.tdp-pos .cp-nav .cp-lien { justify-content: flex-start; padding: 11px 18px; }
+html.tdp-pos .cp-reduire { display: none; }
+html.tdp-pos .cp-menu-btn { display: inline-flex; align-items: center; justify-content: center; }
+/* Mode caisse (plein écran) : les trois onglets restent */
+html.mode-caisse .pos-onglets { margin-top: 0; }

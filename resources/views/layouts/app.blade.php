@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr">
+<html lang="fr" class="{{ auth()->user()?->isTdp() ? 'tdp-pos' : '' }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=43">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=44">
     @php $modeIntegre = request()->boolean('embed'); @endphp
     @if ($modeIntegre)
         {{-- Page affichée dans une fenêtre d'une autre page (ex. Saisie depuis « SMS reçus ») : sans en-tête ni menus --}}
@@ -33,7 +33,7 @@
     {{-- Menu latéral sombre (façon cPanel) : logo, pages, Paramètres et Quitter --}}
     <aside id="cpSidebar" class="cp-sidebar orange-header-band no-print" aria-label="Menu principal">
         <div class="cp-brand">
-            @php($logoSociete = \App\Support\Societe::logoUrl())
+            @php $logoSociete = \App\Support\Societe::logoUrl(); @endphp
             @if ($logoSociete)
                 <img class="slim-logo" src="{{ $logoSociete }}" alt="">
             @else
@@ -106,6 +106,25 @@
         </header>
     </div>
     <div class="app-content-wrap">
+        @if ($authUser->isTdp() && !$modeIntegre)
+            @php
+                // Tête de pont : trois gros onglets façon caisse (le reste du menu est derrière ☰)
+                $nbOperations = collect($navTabs)->whereIn('route', ['validation', 'demandes'])->sum('count');
+                $ongletsPos = [
+                    ['saisie', '✍️', 'Saisie', request()->routeIs('saisie')],
+                    ['validation', '📋', 'Opérations', request()->routeIs('validation*', 'demandes*')],
+                    ['sessions', '🗓️', 'Session', request()->routeIs('sessions*')],
+                ];
+            @endphp
+            <nav class="pos-onglets no-print" aria-label="Caisse" data-compte-url="{{ route('validation.compte') }}">
+                @foreach ($ongletsPos as [$route, $ico, $libelle, $actif])
+                    <a class="pos-onglet {{ $actif ? 'active' : '' }}" href="{{ route($route) }}" @if ($actif) aria-current="page" @endif>
+                        <span aria-hidden="true">{{ $ico }}</span> {{ $libelle }}
+                        @if ($route === 'validation')<span id="mcNb" class="mc-nb" @if (!$nbOperations) hidden @endif>{{ $nbOperations }}</span>@endif
+                    </a>
+                @endforeach
+            </nav>
+        @endif
         <div class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px">
             @yield('title') · {{ $ctxTdp?->label() }} · Journée {{ $ctxJournee }} · Imprimé le {{ now()->format('d/m/Y H:i') }}
         </div>
@@ -132,7 +151,7 @@
                     </span>
                 @endif
                 </div>
-                @if ($authUser->canManage())<a class="btn btn-sm" href="{{ route('sessions') }}">{{ $ctxOpen->especesCloturees() ? 'Ouvrir la session du jour →' : 'Clôturer les espèces →' }}</a>@endif
+                @if ($authUser->canManage())<a class="btn btn-sm" href="{{ route('sessions') }}">{{ $authUser->isTdp() ? ($ctxOpen->especesCloturees() ? 'Ouvrir la caisse →' : 'Fermer la caisse →') : ($ctxOpen->especesCloturees() ? 'Ouvrir la session du jour →' : 'Clôturer les espèces →') }}</a>@endif
             </div>
         @endif
         @include('partials.flash')
@@ -193,6 +212,7 @@
 </script>
 @stack('scripts')
 <script src="{{ asset('js/jeton.js') }}?v=1"></script>
+@if ($authUser->isTdp() && !$modeIntegre)<script src="{{ asset('js/mode-caisse.js') }}?v=2" defer></script>@endif
 @if (!$modeIntegre && \App\Support\Caisse::accesSms($authUser->role))
     {{-- Alerte rouge « Nouveau SMS » sur toutes les pages (agent, tête de pont, admin) --}}
     <script src="{{ asset('js/sms-alerte.js') }}?v=1" data-url="{{ route('sms.nouveaux') }}" data-page="{{ route('sms') }}"

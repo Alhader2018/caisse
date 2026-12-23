@@ -38,6 +38,13 @@ class SessionController extends Controller
             $prev = (clone $open)->forceFill(['solde_ferm_uv' => $openSummary['theorique_uv']]);
         }
 
+        // Tête de pont : écran « caisse » façon POS (ouvrir / fermer la caisse) ; l'historique reste accessible
+        if ($user->isTdp() && $request->query('vue') !== 'historique') {
+            // Caisse fermée ce soir (journée bloquée) : la session ouverte est celle du lendemain
+            $veille = $open && $open->journeeIso() > $today && $open->previous_session_id ? SessionCaisse::find($open->previous_session_id) : null;
+            return view('sessions.caisse', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'pendingEspeces', 'veille'));
+        }
+
         $scope = $request->query('scope') === 'day' ? 'day' : 'all';
         $history = $tdp
             ? SessionCaisse::with(['openedBy', 'closedBy'])->where('tete_de_pont_id', $tdp->id)
@@ -71,7 +78,7 @@ class SessionController extends Controller
             throw new CaisseException("Saisissez les soldes d'ouverture espèces et UV (0 si vide).");
         }
         $s = $this->caisse->openSessionFor($user, $tdpId, $esp, $uv, $request->input('motif_report'));
-        return redirect()->route('sessions')->with('success', "Session du {$s->journeeIso()} ouverte. Vous pouvez saisir les opérations.");
+        return redirect()->route($user->isTdp() ? 'saisie' : 'sessions')->with('success', "Session du {$s->journeeIso()} ouverte. Vous pouvez saisir les opérations.");
     }
 
     public function close(Request $request, SessionCaisse $session)
