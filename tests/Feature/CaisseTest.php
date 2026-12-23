@@ -290,7 +290,12 @@ class CaisseTest extends TestCase
     {
         $this->open($this->tdp, 100000, 1000000);
         $this->op($this->tdp, 'achat_uv:especes', 1000, '7600')->assertSessionHas('error', fn ($m) => str_contains($m, '8 chiffres'));
-        $this->op($this->tdp, 'achat_uv:especes', 1000, '70 00 00 02')->assertSessionHas('error', fn ($m) => str_contains($m, 'tête de pont'));
+        // Son propre numéro est refusé ; celui d'une autre tête de pont est accepté (reconnu, sans confirmation de nouveau PDV)
+        $propre = $this->t1->numero;
+        $this->op($this->tdp, 'achat_uv:especes', 1000, $propre)->assertSessionHas('error', fn ($m) => str_contains($m, 'votre propre tête de pont'));
+        $this->op($this->tdp, 'achat_uv:especes', 1000, '70 00 00 02')->assertSessionMissing('error');
+        $this->op($this->tdp, 'retour_uv:especes', 500, '70 00 00 02')->assertSessionMissing('error');
+        $this->actingAs($this->tdp)->getJson(route('pdvs.lookup'))->assertJsonFragment(['70000002' => 'Tête de pont ' . \App\Models\TeteDePont::where('numero', '70000002')->value('nom')]);
         $this->op($this->tdp, 'achat_uv:especes', 1000, '76 12 34 56')->assertSessionMissing('error');
         $this->assertDatabaseHas('pdvs', ['numero' => '76123456']);
     }
@@ -424,7 +429,8 @@ class CaisseTest extends TestCase
         // Le soir, depuis la maison : toutes les opérations (espèces comprises) vont sur le lendemain
         $this->op($this->tdp, 'achat_uv:especes', 10000)->assertSessionMissing('error');
         $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Journée précédente bloquée')->assertDontSee('🔒 Bloquer la journée');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Caisse fermée')->assertSee('Rien à rouvrir demain matin')->assertDontSee('🔒 Bloquer la journée');
+        $this->actingAs($this->tdp)->get(route('sessions', ['vue' => 'historique']))->assertSee('Journée précédente bloquée');
         $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error');
 
         // Le lendemain matin : la saisie continue sans nouvelle ouverture
@@ -432,6 +438,24 @@ class CaisseTest extends TestCase
         $this->open($this->tdp, 160000, 930000)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà ouverte'));
         $this->op($this->tdp, 'achat_uv:especes', 5000)->assertSessionMissing('error');
         $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
+    }
+
+    public function test_ecran_caisse_de_la_tete_de_pont_ouvrir_et_fermer(): void
+    {
+        // Trois gros onglets ; caisse fermée : un bouton « Ouvrir la caisse », puis direction la saisie
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('pos-onglets', false)
+            ->assertSee('Ouvrir la caisse')->assertDontSee('🔒 Fermer la caisse');
+        $this->open($this->tdp, 100000, 1000000)->assertRedirect(route('saisie'));
+        $this->op($this->tdp, 'achat_uv:especes', 50000);
+
+        // Caisse ouverte : espèces comptées puis « Fermer la caisse » (journée bloquée, lendemain ouvert)
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Fermer la caisse')->assertSee('data-theo="150000"', false)
+            ->assertSee('name="bloquer" value="1"', false);
+        $this->actingAs($this->tdp)->post(route('sessions.close', $this->sessionT1()), ['solde_ferm_especes' => '150 000', 'confirm' => '1', 'bloquer' => '1'])
+            ->assertSessionHas('success');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Caisse fermée')->assertSee('Continuer la saisie')->assertDontSee('Ouvrir la caisse');
+        // L'administrateur garde l'écran complet des sessions
+        $this->actingAs($this->admin)->get(route('sessions'))->assertSee('Sessions de caisse')->assertDontSee('pos-onglets', false);
     }
 
     public function test_cloture_des_especes_avec_blocage_de_la_journee(): void
@@ -465,10 +489,10 @@ class CaisseTest extends TestCase
             ->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
         $this->assertSame(150000, $this->sessionT1()->solde_ferm_especes);
 
-        // L'écran de saisie ne propose plus que les opérations sans espèces (tête de pont : Achat payé par banque ou autre TDP)
+        // L'écran de saisie ne propose plus d'opération en espèces
         $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('Espèces clôturées')
             ->assertDontSee('data-tile="achat_uv:especes"', false)->assertDontSee('data-tile="retour_uv:especes"', false)
-            ->assertSee('data-tile="achat_uv:banque"', false)->assertSee('data-tile="envoi_uv:banque"', false);
+            ->assertDontSee('data-tile="appro_uv:especes"', false);
         $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('Espèces clôturées')->assertDontSee('data-open-dialog="closeSessionModal"', false);
 
         // Après 04:00 le lendemain : saisie bloquée jusqu'à l'ouverture de la journée
@@ -596,7 +620,7 @@ class CaisseTest extends TestCase
         $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee(route('operations.validate', $op), false);
 
         // La tête de pont : Achat / Retour ; les autres types derrière « Autres opérations »
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="achat_uv:banque"', false)
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="appro_uv:especes"', false)
             ->assertDontSee('data-tile="depot_caisse:especes"', false)->assertSee('Autres opérations');
         $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'autres']))->assertSee('data-tile="depot_caisse:especes"', false);
         $this->actingAs($this->tdp)->post(route('operations.store'), ['tile' => 'depot_caisse:especes', 'montant' => '1000', 'montant_confirme' => '1000'])
@@ -780,7 +804,7 @@ class CaisseTest extends TestCase
         $this->op($this->tdp, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
         $this->op($this->agent, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
         $this->assertSame(2, Operation::count());
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('non clôturée');
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('non clôturée')->assertSee('🔒 Saisie bloquée')->assertSee("La journée du 29/11 n'est pas fermée", false);
 
         // La tête de pont peut toujours valider, clôturer, puis ouvrir la journée : la saisie reprend
         $this->actingAs($this->tdp)->post(route('operations.validate', $pending))->assertSessionMissing('error');

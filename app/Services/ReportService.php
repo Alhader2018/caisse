@@ -256,6 +256,7 @@ class ReportService
                     } elseif ($dc < 0) {
                         match ($t) {
                             'retour_uv' => $add('c_retour', "{$p}Retours d'UV remboursés en espèces", 'debit', -$dc),
+                            'appro_uv' => $add('c_banque', "{$p}Achats d'UV à la banque (espèces)", 'debit', -$dc),
                             'depot_caisse' => $add('c_depot', "{$p}Sorties de caisse (versements / frais)", 'debit', -$dc),
                             default => $add('c_autre_out', "{$p}Autres sorties espèces", 'debit', -$dc),
                         };

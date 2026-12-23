@@ -590,7 +590,7 @@ class CaisseService
     {
         $this->assertTdpAccess($user, $tdpId);
         $this->assertTdpActive($tdpId);
-        $clean = $this->cleanOperationData($data);
+        $clean = $this->cleanOperationData($data, $tdpId);
         $this->assertTypeAutorise($user, $clean['type_op'], $clean['reglement']);
         $this->assertTypePdvAccepte($tdpId, $clean);
 
@@ -639,7 +639,9 @@ class CaisseService
             }
 
             if ($clean['pdv_numero']) {
-                Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
+                if (!TeteDePont::where('numero', $clean['pdv_numero'])->exists()) { // une tête de pont n'est pas un PDV de l'annuaire
+                    Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
+                }
             }
 
             $op = Operation::create(array_merge($clean, [
@@ -695,7 +697,7 @@ class CaisseService
     {
         $this->assertTdpAccess($user, (int) $op->tete_de_pont_id);
         $this->assertTdpActive((int) $op->tete_de_pont_id);
-        $clean = $this->cleanOperationData($data);
+        $clean = $this->cleanOperationData($data, (int) $op->tete_de_pont_id);
         // Le type d'origine peut être conservé ; seul un changement vers un type non autorisé est refusé
         if ($clean['pdv_numero'] !== (string) $op->pdv_numero) {
             $this->assertTypePdvAccepte((int) $op->tete_de_pont_id, $clean);
@@ -741,7 +743,9 @@ class CaisseService
             $this->assertReferenceUnique($clean['reference_op'], $op->id);
             $this->assertDebtCovers($clean, $op->id);
             if ($clean['pdv_numero']) {
-                Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
+                if (!TeteDePont::where('numero', $clean['pdv_numero'])->exists()) { // une tête de pont n'est pas un PDV de l'annuaire
+                    Pdv::firstOrCreate(['numero' => $clean['pdv_numero']], ['responsable' => '', 'telephone' => '', 'actif' => true]);
+                }
             }
 
             $before = $this->opSummary($op);
@@ -887,7 +891,7 @@ class CaisseService
     /**
      * Valide et normalise les champs d'une opération.
      */
-    private function cleanOperationData(array $d): array
+    private function cleanOperationData(array $d, ?int $tdpId = null): array
     {
         $type = (string) ($d['type_op'] ?? '');
         $reglement = (string) ($d['reglement'] ?? '');
@@ -907,9 +911,9 @@ class CaisseService
             if (strlen($pdv) !== 8) {
                 throw new CaisseException('Le numéro du PDV doit contenir exactement 8 chiffres.');
             }
-            $tdpWithNumber = TeteDePont::where('numero', $pdv)->first();
-            if ($tdpWithNumber) {
-                throw new CaisseException("Le numéro {$pdv} est celui de la tête de pont « {$tdpWithNumber->nom} » : utilisez « Envoi d'UV » ou « Réception d'UV ».");
+            // Numéro d'une autre tête de pont : accepté (achat ou retour d'UV avec cette tête de pont)
+            if ((string) TeteDePont::whereKey($tdpId ?? 0)->value('numero') === $pdv) {
+                throw new CaisseException("Le numéro {$pdv} est celui de votre propre tête de pont.");
             }
         } else {
             $pdv = '';

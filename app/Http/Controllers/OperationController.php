@@ -43,7 +43,8 @@ class OperationController extends Controller
     {
         [$type] = array_pad(explode(':', (string) $request->input('tile', '')), 2, '');
         $numero = Caisse::digits((string) $request->input('pdv_numero'), 20);
-        if (!Caisse::needsPdv($type) || strlen($numero) !== 8 || $numero === $numeroActuel || Pdv::whereKey($numero)->exists()) {
+        if (!Caisse::needsPdv($type) || strlen($numero) !== 8 || $numero === $numeroActuel || Pdv::whereKey($numero)->exists()
+            || \App\Models\TeteDePont::where('numero', $numero)->exists()) {
             return;
         }
         if (Caisse::digits((string) $request->input('pdv_nouveau_confirme'), 20) !== $numero) {

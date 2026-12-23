@@ -94,6 +94,9 @@ class PdvController extends Controller
     /** Annuaire léger pour l'aide à la saisie : { "76000001": "Nom", ... } */
     public function lookup()
     {
-        return response()->json(Pdv::where('actif', true)->pluck('responsable', 'numero'));
+        // Les numéros des têtes de pont sont reconnus (achat / retour d'UV avec une autre tête de pont)
+        $tdps = \App\Models\TeteDePont::where('actif', true)->whereNotNull('numero')->pluck('nom', 'numero')
+            ->mapWithKeys(fn ($nom, $numero) => [$numero => 'Tête de pont ' . $nom]);
+        return response()->json($tdps->union(Pdv::where('actif', true)->pluck('responsable', 'numero')));
     }
 }

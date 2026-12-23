@@ -10,6 +10,7 @@
     <div class="mc-barre no-print" data-compte-url="{{ route('validation.compte') }}">
         <button type="button" class="btn btn-sm btn-primary mc-entrer" data-mode-caisse
                 title="Plein écran tactile : onglets Saisie / Opérations, confirmation puis ticket à chaque validation">🖐 Mode caisse</button>
+        @unless (auth()->user()->isTdp())
         <nav class="mc-onglets" aria-label="Mode caisse">
             <a class="mc-onglet {{ $actif === 'saisie' ? 'active' : '' }}" href="{{ route('saisie') }}">✍ Saisie</a>
             <a class="mc-onglet {{ $actif === 'operations' ? 'active' : '' }}" href="{{ route('validation') }}">📋 Opérations
@@ -18,13 +19,14 @@
                 <a class="mc-onglet {{ $actif === 'banque' ? 'active' : '' }}" href="{{ route('saisie', ['onglet' => 'banque']) }}">🏦 Banques</a>
             @endunless
         </nav>
+        @endunless
     </div>
     <button type="button" class="mode-caisse-quitter no-print" data-mode-caisse-off>✕ Quitter le mode caisse</button>
 
     <style>
         .mc-barre { display:flex; justify-content:flex-end; margin-bottom:8px; }
         .mc-onglets, .mode-caisse-quitter { display:none; }
-        html.mode-caisse .orange-header-band, html.mode-caisse .stale-session-bar, html.mode-caisse .mc-entrer { display:none !important; }
+        html.mode-caisse .orange-header-band, html.mode-caisse .mc-entrer { display:none !important; }
         html.mode-caisse .app-content-wrap { padding-top:10px; }
         html.mode-caisse .mc-barre { display:block; margin-bottom:14px; }
         html.mode-caisse .mc-onglets { display:grid; grid-auto-flow:column; grid-auto-columns:1fr; gap:12px; }
@@ -38,5 +40,5 @@
         html.mode-caisse .mode-caisse-quitter { display:block; position:fixed; right:12px; bottom:12px; z-index:50; padding:12px 18px; border:0;
                      border-radius:999px; background:#000; color:#fff; font:inherit; font-size:16px; font-weight:700; opacity:.8; }
     </style>
-    <script src="{{ asset('js/mode-caisse.js') }}?v=1" defer></script>
+    @unless (auth()->user()->isTdp())<script src="{{ asset('js/mode-caisse.js') }}?v=2" defer></script>@endunless
 @endif

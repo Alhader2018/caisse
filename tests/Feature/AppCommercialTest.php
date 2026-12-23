@@ -555,7 +555,18 @@ class AppCommercialTest extends TestCase
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d1))->assertSessionHas('error'); // pas de session de caisse ouverte
         $this->assertSame('en_attente', $d1->fresh()->statut);
         $this->ouvrirCaisse();
+        // En attente : pas encore dans les soldes, signalé sous les soldes de la saisie
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('2 demande(s) des commerciaux');
+        $caisse = app(\App\Services\CaisseService::class);
+        $session = fn () => \App\Models\SessionCaisse::where('tete_de_pont_id', $d1->tete_de_pont_id)->where('statut', 'ouverte')->firstOrFail();
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d1))->assertSessionHas('success');
+        // Retour validé : espèces − 1 500 000, UV + 1 500 000
+        $this->assertSame(['especes' => 10000000 - 1500000, 'uv' => 50000000 + 1500000], $caisse->available($session()));
+        // Achat validé : espèces + 400 000, UV − 400 000 ; visible sur l'écran de saisie
+        $this->demande($s, ['client_id' => 'v3', 'type' => 'achat', 'montant' => 400000]);
+        $this->actingAs($this->tdp)->post(route('demandes.valider', Demande::where('client_id', 'v3')->firstOrFail()))->assertSessionHas('success');
+        $this->assertSame(['especes' => 8500000 + 400000, 'uv' => 51500000 - 400000], $caisse->available($session()));
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-especes="8900000"', false)->assertSee('data-uv="51100000"', false);
         $this->actingAs($this->tdp)->post(route('demandes.rejeter', $d2), ['motif' => 'Doublon'])->assertSessionHas('success');
         $this->actingAs($this->tdp)->post(route('demandes.valider', $d2))->assertSessionHas('error'); // déjà traitée
 
