@@ -53,7 +53,8 @@
     .tab-panel:has(> .settings-groups:not(.settings-compact)) { display:grid; grid-template-columns:210px minmax(0, 1fr); column-gap:22px; align-items:start; }
     .tab-panel:has(> .settings-groups:not(.settings-compact)) > * { grid-column:2; min-width:0; }
     .tab-panel:has(> .settings-groups:not(.settings-compact)) > .section-header { grid-column:1 / -1; }
-    .tab-panel > .settings-groups { grid-column:1; grid-row:2 / span 60; position:sticky; top:10px; }
+    /* Même spécificité que la règle « > * » ci-dessus (sinon le menu passe dans la colonne de droite) */
+    .tab-panel:has(> .settings-groups:not(.settings-compact)) > .settings-groups { grid-column:1; grid-row:2 / span 60; position:sticky; top:68px; }
     .settings-groups { display:flex; flex-direction:column; gap:14px; margin:0 0 14px; padding:10px; border:1px solid var(--border, #e5e5e5); border-radius:10px; background:var(--surface, #fff); }
     .settings-group { display:flex; flex-direction:column; gap:2px; }
     .settings-group-titre { font-size:11px; font-weight:700; text-transform:uppercase; letter-spacing:.06em; color:var(--text-muted); padding:0 10px 3px; }
@@ -65,9 +66,9 @@
     .settings-compact .settings-group { flex-direction:row; flex-wrap:wrap; align-items:center; gap:4px; }
     .settings-compact .settings-group-titre { padding:0 4px 0 0; }
     .settings-compact .settings-lien { padding:5px 10px; font-size:13.5px; }
-    @media (max-width: 800px) {
-        .tab-panel:has(> .settings-groups) { display:block; }
-        .settings-groups { position:static; flex-direction:row; flex-wrap:wrap; gap:10px 16px; }
+    @media (max-width: 900px) {
+        .tab-panel:has(> .settings-groups), .tab-panel:has(> .settings-groups:not(.settings-compact)) { display:block; }
+        .tab-panel:has(> .settings-groups:not(.settings-compact)) > .settings-groups, .settings-groups { position:static; flex-direction:row; flex-wrap:wrap; gap:10px 16px; }
         .settings-group { flex-direction:row; flex-wrap:wrap; align-items:center; gap:4px; }
         .settings-group-titre { width:100%; padding:0; }
         .settings-lien { padding:6px 10px; border:1px solid var(--border, #e5e5e5); border-left-width:1px; }
