@@ -87,7 +87,11 @@ class Operation extends Model
 
     public function target(): string
     {
-        return $this->pdv_numero ? Caisse::formatPdv($this->pdv_numero) : ($this->compte_libelle ?: '—');
+        if ($this->pdv_numero) {
+            // Achat payé par banque : la banque suit le numéro du PDV
+            return Caisse::formatPdv($this->pdv_numero) . ($this->compte_libelle ? ' · ' . $this->compte_libelle : '');
+        }
+        return $this->compte_libelle ?: '—';
     }
 
     public function journeeIso(): string

@@ -27,15 +27,12 @@ class User extends Authenticatable
 
     /**
      * Types d'opération (clés de Caisse::TILES) que l'utilisateur peut saisir. Pour un agent de saisie, la tête de pont
-     * les choisit dans Paramètres › Écran de saisie ; la tête de pont saisit trois types seulement (achat en espèces,
-     * retour remboursé, achat payé par banque) ; les autres profils ont toutes les tuiles. Jamais vide.
+     * les choisit dans Paramètres › Écran de saisie ; les autres profils ont toutes les tuiles (la tête de pont n'en voit
+     * que deux boutons, Achat et Retour, les autres sont derrière le lien « Autres opérations »). Jamais vide.
      */
     public function tuilesSaisie(): array
     {
         $toutes = array_keys(Caisse::TILES);
-        if ($this->isTdp()) {
-            return Caisse::TUILES_TDP;
-        }
         if (!$this->isAgent()) {
             return $toutes;
         }

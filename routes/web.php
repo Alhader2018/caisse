@@ -187,6 +187,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         // Types d'opération que chaque agent de saisie de la tête de pont peut saisir
         Route::get('/agents-saisie', [AgentsSaisieController::class, 'index'])->name('agents');
         Route::put('/agents-saisie/interface', [AgentsSaisieController::class, 'updateInterface'])->name('agents.interface');
+        Route::put('/agents-saisie/banques', [AgentsSaisieController::class, 'updateBanques'])->name('agents.banques');
         Route::put('/agents-saisie/{agent}', [AgentsSaisieController::class, 'update'])->name('agents.update');
 
         // Téléphones « Relais SMS » de la tête de pont (fichier de configuration à importer dans l'application)

@@ -418,9 +418,10 @@ class CaisseTest extends TestCase
             ->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
         $this->assertSame(150000, $this->sessionT1()->solde_ferm_especes);
 
-        // L'écran de saisie ne propose plus que les tuiles sans espèces (tête de pont : l'achat payé par banque)
+        // L'écran de saisie ne propose plus que les opérations sans espèces (tête de pont : Achat payé par banque ou autre TDP)
         $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('Espèces clôturées')
-            ->assertDontSee('data-tile-key="achat_uv:especes"', false)->assertSee('data-tile-key="achat_uv:banque"', false);
+            ->assertDontSee('data-tile="achat_uv:especes"', false)->assertDontSee('data-tile="retour_uv:especes"', false)
+            ->assertSee('data-tile="achat_uv:banque"', false)->assertSee('data-tile="envoi_uv:banque"', false);
         $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('Espèces clôturées')->assertDontSee('data-open-dialog="closeSessionModal"', false);
 
         // Après 04:00 le lendemain : saisie bloquée jusqu'à l'ouverture de la journée
@@ -547,9 +548,10 @@ class CaisseTest extends TestCase
         $this->assertSame(['achat_uv', 'credit', 'en_attente'], [$op->type_op, $op->reglement, $op->statut]);
         $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee(route('operations.validate', $op), false);
 
-        // La tête de pont n'a que ses trois boutons (achat espèces, retour remboursé, achat par banque)
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile-key="achat_uv:banque"', false)
-            ->assertDontSee('data-tile-key="depot_caisse:especes"', false);
+        // La tête de pont : Achat / Retour ; les autres types derrière « Autres opérations »
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('data-tile="achat_uv:banque"', false)
+            ->assertDontSee('data-tile="depot_caisse:especes"', false)->assertSee('Autres opérations');
+        $this->actingAs($this->tdp)->get(route('saisie', ['onglet' => 'autres']))->assertSee('data-tile="depot_caisse:especes"', false);
         $this->actingAs($this->tdp)->post(route('operations.store'), ['tile' => 'depot_caisse:especes', 'montant' => '1000', 'montant_confirme' => '1000'])
             ->assertSessionHasNoErrors();
     }
@@ -590,10 +592,10 @@ class CaisseTest extends TestCase
         $this->assertStringContainsString('Achats espèces : <strong>' . fcfa(50000), $page->getContent());
         $this->assertStringContainsString('Retours : <strong>' . fcfa(20000), $page->getContent());
 
-        // Modification : interface complète ; autre tête de pont : non concernée
+        // Modification : interface complète ; une tête de pont a toujours l'écran simplifié (Achat / Retour)
         $op = Operation::latest('id')->firstOrFail();
         $this->actingAs($this->agent)->get(route('saisie', ['edit' => $op->id]))->assertSee('id="opForm"', false);
-        $this->actingAs($this->tdp2)->get(route('saisie'))->assertDontSee('id="simpleForm"', false);
+        $this->actingAs($this->tdp2)->get(route('saisie'))->assertSee('id="simpleForm"', false);
         $this->actingAs($this->tdp)->get(route('admin.agents'))->assertOk()->assertSee('Interface simplifiée');
     }
 

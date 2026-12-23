@@ -17,7 +17,7 @@
                 <label class="interface-carte">
                     <input type="radio" name="saisie_interface" value="complete" @checked($choix === 'complete')>
                     <span class="interface-titre">Interface complète <span class="hint" style="font-weight:400">(actuelle)</span></span>
-                    <span class="hint" style="margin:0">Tuiles d'opération, explication des effets, montants rapides, heure, référence, commentaire, panneau « SMS du jour ».</span>
+                    <span class="hint" style="margin:0">Tuiles d'opération, explication des effets, montants rapides, heure, référence, commentaire.</span>
                     <span class="interface-apercu" aria-hidden="true">
                         <span class="ia-tuiles"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
                         <span class="ia-champ"></span><span class="ia-champ"></span>
@@ -39,6 +39,17 @@
             </div>
             <div class="form-actions">
                 <button type="submit" class="btn btn-primary btn-sm">Enregistrer l'écran de Saisie</button>
+            </div>
+        </form>
+
+        {{-- Banques proposées à la tête de pont dans « Achat › Payé par › Banque » --}}
+        <form method="post" action="{{ route('admin.agents.banques') }}" style="margin-bottom:26px;padding-bottom:20px;border-bottom:2px solid var(--border)">
+            @csrf @method('PUT')
+            <h3 style="margin:0 0 4px">Banques</h3>
+            <p class="hint" style="margin:0 0 10px">Proposées dans la saisie de la tête de pont : <strong>Achat › Payé par › 🏦 Banque</strong>. Une banque par ligne.</p>
+            <textarea name="banques" rows="5" maxlength="2000" style="width:100%;max-width:420px" placeholder="BDM&#10;BOA&#10;Ecobank">{{ old('banques', implode("\n", $tdp->banques())) }}</textarea>
+            <div class="form-actions">
+                <button type="submit" class="btn btn-primary btn-sm">Enregistrer les banques</button>
             </div>
         </form>
 

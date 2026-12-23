@@ -861,7 +861,8 @@ class CaisseService
         }
 
         $tile = Caisse::TILES[Caisse::tileKey($type, $reglement)];
-        $compte = Caisse::needsPdv($type) ? '' : trim((string) ($d['compte_libelle'] ?? ''));
+        // Opération avec un PDV : pas de compte, sauf l'achat payé par banque (nom de la banque choisie)
+        $compte = Caisse::needsPdv($type) && $reglement !== 'banque' ? '' : mb_substr(trim((string) ($d['compte_libelle'] ?? '')), 0, 120);
         if (!Caisse::needsPdv($type) && $compte === '') {
             $compte = $tile['default_compte'] ?? '';
         }

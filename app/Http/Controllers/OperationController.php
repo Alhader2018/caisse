@@ -55,9 +55,9 @@ class OperationController extends Controller
     private function paramsSaisie(Request $request): array
     {
         $params = $request->boolean('embed') ? ['embed' => 1] : [];
-        // Saisie faite depuis l'onglet « Banques » : on y revient
-        if ($request->input('onglet') === 'banque') {
-            $params['onglet'] = 'banque';
+        // Saisie faite depuis l'onglet « Banques » ou « Autres opérations » (tête de pont) : on y revient
+        if (in_array($request->input('onglet'), ['banque', 'autres'], true)) {
+            $params['onglet'] = $request->input('onglet');
         }
         return $params;
     }
