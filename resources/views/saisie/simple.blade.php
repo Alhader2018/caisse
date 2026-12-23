@@ -45,6 +45,7 @@
                     <strong>Espèces clôturées à {{ $session->closed_at?->format('H:i') }}</strong>
                     <span class="funds-alert-sub">{{ $tuiles ? 'Seules les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles.' : 'Aucune opération sans espèces ne vous est autorisée : saisie possible à l\'ouverture de la journée suivante.' }}</span>
                 </div>
+                @include('partials.bouton-bloquer', ['session' => $session])
             </div>
         @endif
 

@@ -57,6 +57,7 @@
                         @endif
                     </span>
                 </div>
+                @include('partials.bouton-bloquer', ['session' => $session])
             </div>
         @endif
 
