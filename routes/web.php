@@ -100,6 +100,8 @@ Route::middleware(['auth', 'role'])->group(function () {
         Route::post('/sessions/ouvrir', [SessionController::class, 'open'])->name('sessions.open');
         Route::post('/sessions/{session}/cloturer', [SessionController::class, 'close'])->name('sessions.close');
         Route::post('/sessions/{session}/bloquer', [SessionController::class, 'bloquer'])->name('sessions.bloquer');
+        Route::post('/sessions/{session}/reporter', [SessionController::class, 'reporterTout'])->name('sessions.reporter');
+        Route::post('/operations/{operation}/reporter', [SessionController::class, 'reporter'])->name('operations.reporter');
     });
 
     Route::middleware('role:admin,tete_de_pont,consulter')->group(function () {

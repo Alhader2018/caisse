@@ -28,7 +28,7 @@ class DemandeController extends Controller
         abort_if($tdp && !$user->canAccessTdp($tdp->id), 403);
         $f = $this->filtres($request);
 
-        $base = Demande::query()->where('tete_de_pont_id', $tdp?->id ?? 0)->where('journee', $f['date']);
+        $base = Demande::query()->where('tete_de_pont_id', $tdp?->id ?? 0)->whereBetween('journee', [$f['date'], $f['au']]);
         $filtrer = function (Builder $q) use ($f, $base) {
             if ($f['type'] !== '') {
                 $q->where('type', $f['type']);
@@ -43,14 +43,17 @@ class DemandeController extends Controller
         $parCommercial = $filtrer((clone $base))->with('commercial')->get()
             ->groupBy('commercial_id')
             ->map(function ($l) {
-                $ok = $l->where('statut', '!=', 'rejetee');
+                // Seules les demandes validées comptent (elles ont créé l'opération de caisse)
+                $ok = $l->where('statut', 'validee');
+                $attente = $l->where('statut', 'en_attente');
                 return [
                     'commercial' => $l->first()->commercial,
                     'nombre' => $l->count(),
                     'achat' => (int) $ok->where('type', 'achat')->sum('montant'),
                     'retrait' => (int) $ok->where('type', 'retrait')->sum('montant'),
                     'versement' => (int) $ok->where('type', 'versement')->sum('montant'),
-                    'en_attente' => $l->where('statut', 'en_attente')->count(),
+                    'en_attente' => $attente->count(),
+                    'en_attente_montant' => (int) $attente->sum('montant'),
                 ];
             })
             ->sortByDesc(fn ($g) => $g['achat'] + $g['retrait'] + $g['versement'])->values();
@@ -60,7 +63,7 @@ class DemandeController extends Controller
             $q->where('commercial_id', $f['commercial']);
         }
         $liste = $q->with('commercial', 'traitePar')->orderByDesc('heure')->orderByDesc('id')->get();
-        $valides = $liste->where('statut', '!=', 'rejetee');
+        $valides = $liste->where('statut', 'validee');
 
         // PDV hors du portefeuille du commercial demandeur : signalé (erreur de numéro possible)
         $portefeuilles = Pdv::whereIn('numero', $liste->pluck('pdv_numero')->unique())->pluck('commercial_id', 'numero');
@@ -80,7 +83,7 @@ class DemandeController extends Controller
             'portefeuilles' => $portefeuilles,
             'commerciaux' => Commercial::whereIn('id', Demande::where('tete_de_pont_id', $tdp?->id ?? 0)->select('commercial_id')->distinct())->orderBy('nom')->get(),
             'peutTraiter' => $user->canManage(),
-            'estAujourdhui' => $f['date'] === CaisseService::today(),
+            'estAujourdhui' => $f['date'] === CaisseService::today() && $f['au'] === $f['date'],
         ]);
     }
 
@@ -141,7 +144,7 @@ class DemandeController extends Controller
         $tdp = Context::tdp($user);
         abort_unless($tdp && $user->canAccessTdp($tdp->id), 403);
         $f = $this->filtres($request);
-        $q = Demande::with('commercial')->where('tete_de_pont_id', $tdp->id)->where('journee', $f['date']);
+        $q = Demande::with('commercial')->where('tete_de_pont_id', $tdp->id)->whereBetween('journee', [$f['date'], $f['au']]);
         if ($f['type'] !== '') {
             $q->where('type', $f['type']);
         }
@@ -185,8 +188,13 @@ class DemandeController extends Controller
     private function filtres(Request $request): array
     {
         $date = (string) $request->query('date', '');
+        $date = preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : CaisseService::today();
+        // Période facultative : du « date » au « au » (soldes de chaque commercial sur plusieurs jours)
+        $au = (string) $request->query('au', '');
+        $au = preg_match('/^\d{4}-\d{2}-\d{2}$/', $au) && $au > $date ? $au : $date;
         return [
-            'date' => preg_match('/^\d{4}-\d{2}-\d{2}$/', $date) ? $date : CaisseService::today(),
+            'date' => $date,
+            'au' => $au,
             'commercial' => (int) $request->query('commercial', 0),
             'type' => in_array($request->query('type'), ['achat', 'retrait', 'versement'], true) ? (string) $request->query('type') : '',
             'q' => substr((string) preg_replace('/\D/', '', (string) $request->query('q', '')), 0, 8),

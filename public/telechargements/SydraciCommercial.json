@@ -1,5 +1,5 @@
 {
-    "version_code": 10,
-    "version_name": "1.6.1",
-    "notes": "SMS des demandes uniquement par votre puce si la tête de pont coupe Orange ; bouton Renvoyer le SMS"
+    "version_code": 11,
+    "version_name": "1.7.0",
+    "notes": "Connexion plus rapide et soldes du jour à l'accueil."
 }

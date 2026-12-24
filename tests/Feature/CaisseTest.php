@@ -68,6 +68,18 @@ class CaisseTest extends TestCase
         ], fn ($v) => $v !== null));
     }
 
+    private function jourT1(string $journee): SessionCaisse
+    {
+        return SessionCaisse::where('tete_de_pont_id', $this->t1->id)->whereDate('journee', $journee)->firstOrFail();
+    }
+
+    private function cloturer(User $u, string $journee, int $esp, ?string $note = null)
+    {
+        return $this->actingAs($u)->post(route('sessions.close', $this->jourT1($journee)), array_filter([
+            'solde_ferm_especes' => (string) $esp, 'note' => $note, 'confirm' => '1',
+        ], fn ($v) => $v !== null));
+    }
+
     /* ---------- Connexion ---------- */
 
     public function test_connexion_par_identifiant_et_compte_desactive_refuse(): void
@@ -87,38 +99,52 @@ class CaisseTest extends TestCase
     public function test_une_seule_session_par_jour(): void
     {
         $this->open($this->tdp, 100000, 1000000)->assertSessionHasNoErrors()->assertSessionMissing('error');
-        $this->close($this->tdp, 100000, 1000000);
-        $this->open($this->tdp, 100000, 1000000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Une seule session par jour'));
-        $this->assertSame(1, SessionCaisse::count());
+        // Les soldes d'ouverture ne se saisissent qu'une fois
+        $this->open($this->tdp, 100000, 1000000)->assertSessionHas('error', fn ($m) => str_contains($m, 'automatiquement'));
+        $this->cloturer($this->tdp, '2026-11-29', 100000)->assertSessionMissing('error');
+        $this->open($this->tdp, 100000, 1000000)->assertSessionHas('error', fn ($m) => str_contains($m, 'automatiquement'));
+        // Clôture : la journée suivante existe aussitôt (une seule par date)
+        $this->assertSame(['2026-11-29', '2026-11-30'], SessionCaisse::orderBy('journee')->get()->map->journeeIso()->all());
     }
 
-    public function test_ecart_de_report_calcule_et_motif_obligatoire(): void
+    public function test_journees_gerees_par_date_et_soldes_reportes(): void
     {
         $this->open($this->tdp, 100000, 1000000);
-        $this->op($this->tdp, 'achat_uv:especes', 50000);
-        $this->close($this->tdp, 150000, 950000);
+        $this->op($this->tdp, 'achat_uv:especes', 50000);                // 29/11 : espèces 150 000, UV 950 000
 
+        // Le lendemain, sans rien rouvrir : la journée du 30/11 s'ouvre toute seule avec les soldes calculés de la veille
         Carbon::setTestNow('2026-11-30 08:00:00');
-        $this->open($this->tdp, 120000, 950000)->assertSessionHas('error', fn ($m) => str_contains($m, "écart de report"));
-        $this->assertSame(1, SessionCaisse::count());
+        $this->op($this->tdp, 'achat_uv:especes', 10000)->assertSessionMissing('error');
+        $j30 = $this->jourT1('2026-11-30');
+        $this->assertSame([150000, 950000, true], [(int) $j30->solde_ouv_especes, (int) $j30->solde_ouv_uv, $j30->ouverture_auto]);
+        $this->assertSame($j30->id, (int) Operation::latest('id')->value('session_caisse_id'));
+        $this->assertTrue($this->jourT1('2026-11-29')->isOpen());           // la veille reste à clôturer
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('à clôturer')->assertDontSee('Saisie bloquée');
 
-        $this->open($this->tdp, 120000, 950000, 'Versement banque 30 000')->assertSessionMissing('error');
-        $s = $this->sessionT1();
-        $this->assertSame('2026-11-30', $s->journeeIso());
-        $this->assertSame(-30000, $s->ecart_report_especes);
-        $this->assertSame(0, $s->ecart_report_uv);
-        $this->assertSame(150000, $s->report_ref_especes);
-        $this->assertSame('Versement banque 30 000', $s->motif_report);
+        // Les journées se clôturent dans l'ordre
+        $this->cloturer($this->tdp, '2026-11-30', 160000)->assertSessionHas('error', fn ($m) => str_contains($m, 'dans l\'ordre'));
+        // Clôture de la veille avec un écart expliqué : le 30/11 repart des espèces comptées
+        $this->cloturer($this->tdp, '2026-11-29', 145000)->assertSessionHas('error', fn ($m) => str_contains($m, "expliquez l'écart"));
+        $this->cloturer($this->tdp, '2026-11-29', 145000, 'Billet manquant')->assertSessionMissing('error');
+        $v = $this->jourT1('2026-11-29');
+        $this->assertSame(['fermee', 145000, -5000, 950000], [$v->statut, (int) $v->solde_ferm_especes, (int) $v->ecart_especes, (int) $v->solde_ferm_uv]);
+        $this->assertSame([145000, 950000], [(int) $j30->fresh()->solde_ouv_especes, (int) $j30->fresh()->solde_ouv_uv]);
+        $this->assertSame(['especes' => 155000, 'uv' => 940000], app(\App\Services\CaisseService::class)->available($j30->fresh()));
     }
 
-    public function test_session_de_la_veille_non_cloturee_bloque_l_ouverture(): void
+    public function test_validation_dans_une_journee_a_cloturer_met_a_jour_la_suivante(): void
     {
         $this->open($this->tdp, 100000, 1000000);
+        $this->op($this->agent, 'achat_uv:especes', 40000, '76000002');   // en attente le 29/11
         Carbon::setTestNow('2026-11-30 08:00:00');
-        $this->open($this->tdp, 100000, 1000000)->assertSessionHas('error', fn ($m) => str_contains($m, "n'ont pas été clôturées"));
-        // On peut toujours clôturer la session de la veille
-        $this->close($this->tdp, 100000, 1000000)->assertSessionMissing('error');
-        $this->open($this->tdp, 100000, 1000000)->assertSessionMissing('error');
+        $this->op($this->tdp, 'achat_uv:especes', 10000);
+        $j30 = $this->jourT1('2026-11-30');
+        $this->assertSame(100000, (int) $j30->solde_ouv_especes);
+        // Visible dans l'onglet Opérations ; la valider sur le 29/11 met à jour l'ouverture du 30/11
+        $pending = Operation::where('statut', 'en_attente')->firstOrFail();
+        $this->actingAs($this->tdp)->get(route('validation'))->assertSee(route('operations.validate', $pending), false);
+        $this->actingAs($this->tdp)->post(route('operations.validate', $pending))->assertSessionMissing('error');
+        $this->assertSame([140000, 960000], [(int) $j30->fresh()->solde_ouv_especes, (int) $j30->fresh()->solde_ouv_uv]);
     }
 
     public function test_agent_et_consultation_ne_peuvent_pas_ouvrir(): void
@@ -359,19 +385,20 @@ class CaisseTest extends TestCase
         $this->actingAs($this->tdp)->put(route('operations.update', $envoi3), ['tile' => 'envoi_uv:banque', 'montant' => '60000', 'motif_modification' => 'Erreur'])
             ->assertSessionHas('error', fn ($m) => str_contains($m, 'ne se modifie pas'));
 
-        // Destinataire dont les espèces sont clôturées : le transfert (sans espèces) est toujours reçu
+        // Destinataire dont la caisse est fermée ce soir : le transfert est reçu sur sa journée suivante
         $this->actingAs($this->tdp2)->post(route('operations.cancel', $envoi3->operation_liee_id), ['motif' => 'Refus test']);
         $s2 = SessionCaisse::where('tete_de_pont_id', $this->t2->id)->firstOrFail();
-        $this->actingAs($this->tdp2)->post(route('sessions.close', $s2), ['solde_ferm_especes' => '0', 'confirm' => '1'])->assertSessionMissing('error');
+        $this->actingAs($this->tdp2)->post(route('sessions.close', $s2), ['solde_ferm_especes' => (string) app(\App\Services\CaisseService::class)->summary($s2)['theorique_esp'], 'confirm' => '1'])->assertSessionMissing('error');
         $this->op($this->tdp, 'envoi_uv:banque', 10000, '', ['mirror_tdp_id' => (string) $this->t2->id])->assertSessionMissing('error');
         $envoi4 = Operation::where('tete_de_pont_id', $this->t1->id)->latest('id')->firstOrFail();
+        $this->assertSame('2026-11-30', Operation::find($envoi4->operation_liee_id)->journeeIso());
         $this->actingAs($this->tdp2)->post(route('operations.validate', $envoi4->operation_liee_id))->assertSessionMissing('error');
         $this->assertSame('validee', Operation::find($envoi4->operation_liee_id)->statut);
 
-        // Destinataire sans session ouverte (session fermée) : transfert refusé, rien n'est écrit
-        $s2->update(['statut' => 'fermee']);
+        // Destinataire qui n'a jamais ouvert sa caisse : transfert refusé, rien n'est écrit
+        $t3 = TeteDePont::create(['code' => 'T3', 'nom' => 'Gare', 'numero' => '70000003', 'sheet_name' => 'T3']);
         $avant = Operation::count();
-        $this->op($this->tdp, 'envoi_uv:banque', 10000, '', ['mirror_tdp_id' => (string) $this->t2->id])->assertSessionHas('error', fn ($m) => str_contains($m, 'session ouverte'));
+        $this->op($this->tdp, 'envoi_uv:banque', 10000, '', ['mirror_tdp_id' => (string) $t3->id])->assertSessionHas('error', fn ($m) => str_contains($m, 'session ouverte'));
         $this->assertSame($avant, Operation::count());
     }
 
@@ -382,138 +409,111 @@ class CaisseTest extends TestCase
         $this->open($this->tdp, 100000, 1000000);
         $this->op($this->tdp, 'achat_uv:especes', 50000);
         $this->op($this->agent, 'achat_uv:especes', 10000, '76000002');
-        $this->close($this->tdp, 150000, 950000)->assertSessionHas('error', fn ($m) => str_contains($m, 'en attente'));
-        $this->assertTrue($this->sessionT1()->isOpen());
+        $this->op($this->agent, 'achat_uv:credit', 20000, '76000003');
+        $this->cloturer($this->tdp, '2026-11-29', 150000)->assertSessionHas('error', fn ($m) => str_contains($m, 'non validée'));
+        $this->assertTrue($this->jourT1('2026-11-29')->isOpen());
 
-        $pending = Operation::where('statut', 'en_attente')->firstOrFail();
-        $this->actingAs($this->tdp)->post(route('operations.cancel', $pending), ['motif' => ''])->assertSessionHas('error');
-        $this->actingAs($this->tdp)->post(route('operations.cancel', $pending), ['motif' => 'Doublon'])->assertSessionMissing('error');
+        // Écran Session : chaque opération non validée a Valider / Reporter / Annuler
+        [$p1, $p2] = Operation::where('statut', 'en_attente')->orderBy('id')->get()->all();
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('2 opération(s) non validée(s)')
+            ->assertSee(route('operations.reporter', $p1), false)->assertSee(route('operations.cancel', $p1), false)
+            ->assertSee(route('sessions.reporter', $this->jourT1('2026-11-29')), false)->assertDontSee('id="posFermer"', false);
+        $this->actingAs($this->agent)->post(route('operations.reporter', $p1))->assertForbidden();
+        $this->actingAs($this->tdp)->post(route('operations.cancel', $p1), ['motif' => ''])->assertSessionHas('error');
+        $this->actingAs($this->tdp)->post(route('operations.cancel', $p1), ['motif' => 'Doublon'])->assertSessionMissing('error');
+        // Reporter : l'opération part sur le lendemain (journée créée), toujours en attente
+        $this->actingAs($this->tdp)->post(route('operations.reporter', $p2))->assertSessionMissing('error');
+        $j30 = $this->jourT1('2026-11-30');
+        $this->assertSame([$j30->id, '2026-11-30', 'en_attente'], [(int) $p2->fresh()->session_caisse_id, $p2->fresh()->journeeIso(), $p2->fresh()->statut]);
+        // La journée du jour reste la journée courante : la saisie ne part pas sur le lendemain
+        $this->op($this->tdp, 'achat_uv:especes', 1000);
+        $this->assertSame($this->jourT1('2026-11-29')->id, (int) Operation::latest('id')->value('session_caisse_id'));
 
-        // Écart de −5 000 espèces sans explication : refusé
-        $this->close($this->tdp, 145000, 950000)->assertSessionHas('error', fn ($m) => str_contains($m, "expliquez l'écart"));
-        $this->close($this->tdp, 145000, 950000, 'Billet de 5 000 manquant, signalé')->assertSessionMissing('error');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('id="posFermer"', false)->assertSee('data-theo="151000"', false);
+        $this->cloturer($this->tdp, '2026-11-29', 146000)->assertSessionHas('error', fn ($m) => str_contains($m, "expliquez l'écart"));
+        $this->cloturer($this->tdp, '2026-11-29', 146000, 'Billet de 5 000 manquant, signalé')->assertSessionMissing('error');
 
-        // Seules les espèces sont clôturées : la session reste ouverte aux opérations sans espèces
-        $s = $this->sessionT1();
-        $this->assertSame('ouverte', $s->statut);
-        $this->assertTrue($s->especesCloturees());
-        $this->assertSame(150000, $s->theorique_especes);   // calculé par le serveur
+        $s = $this->jourT1('2026-11-29');
+        $this->assertSame('fermee', $s->statut);
+        $this->assertSame(151000, $s->theorique_especes);   // calculé par le serveur
         $this->assertSame(-5000, $s->ecart_especes);
-        $this->assertNull($s->ecart_uv);
+        $this->assertSame(949000, $s->solde_ferm_uv);
+        $this->assertSame(146000, (int) $j30->fresh()->solde_ouv_especes);
     }
 
-    public function test_la_tete_de_pont_bloque_sa_journee_et_continue_sur_le_lendemain(): void
+    public function test_fermeture_du_soir_la_suite_part_sur_le_lendemain(): void
     {
         $this->open($this->tdp, 100000, 1000000);
         $this->op($this->tdp, 'achat_uv:especes', 50000);
-        $this->op($this->agent, 'achat_uv:credit', 20000, '76000002');
-        $jour = $this->sessionT1();
+        $this->op($this->tdp, 'achat_uv:credit', 20000, '76000002');
+        $this->actingAs($this->agent)->post(route('sessions.close', $this->jourT1('2026-11-29')), ['solde_ferm_especes' => '150000', 'confirm' => '1'])->assertForbidden();
+        $this->cloturer($this->tdp, '2026-11-29', 150000)->assertSessionHas('success', fn ($m) => str_contains($m, '30/11/2026'));
 
-        // Avant la clôture des espèces : refusé
-        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error', fn ($m) => str_contains($m, 'Clôturez d'));
-        $this->close($this->tdp, 150000, 0)->assertSessionMissing('error');
-        // Saisie en attente : à valider d'abord ; l'agent ne peut pas bloquer
-        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error', fn ($m) => str_contains($m, 'en attente'));
-        $this->actingAs($this->agent)->post(route('sessions.bloquer', $jour))->assertForbidden();
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('Bloquer la journée');
-        $this->actingAs($this->tdp)->post(route('operations.validate', Operation::where('statut', 'en_attente')->firstOrFail()));
-
-        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour), ['retour' => 'saisie'])
-            ->assertRedirect(route('saisie'))->assertSessionHas('success', fn ($m) => str_contains($m, '30/11/2026'));
-        $jour->refresh();
-        $demain = $this->sessionT1();
+        $jour = $this->jourT1('2026-11-29');
+        $demain = $this->jourT1('2026-11-30');
         $this->assertSame('fermee', $jour->statut);
-        $this->assertSame(['2026-11-30', 'ouverte', 150000, 930000, $jour->id],
-            [$demain->journeeIso(), $demain->statut, (int) $demain->solde_ouv_especes, (int) $demain->solde_ouv_uv, (int) $demain->previous_session_id]);
+        $this->assertSame(['ouverte', 150000, 930000, $jour->id],
+            [$demain->statut, (int) $demain->solde_ouv_especes, (int) $demain->solde_ouv_uv, (int) $demain->previous_session_id]);
 
         // Le soir, depuis la maison : toutes les opérations (espèces comprises) vont sur le lendemain
         $this->op($this->tdp, 'achat_uv:especes', 10000)->assertSessionMissing('error');
         $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Caisse fermée')->assertSee('Rien à rouvrir demain matin')->assertDontSee('🔒 Bloquer la journée');
-        $this->actingAs($this->tdp)->get(route('sessions', ['vue' => 'historique']))->assertSee('Journée précédente bloquée');
-        $this->actingAs($this->tdp)->post(route('sessions.bloquer', $jour))->assertSessionHas('error');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Caisse fermée')->assertSee('Rien à rouvrir demain matin');
+        $this->cloturer($this->tdp, '2026-11-29', 1)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà clôturée'));
 
         // Le lendemain matin : la saisie continue sans nouvelle ouverture
         Carbon::setTestNow('2026-11-30 08:00:00');
-        $this->open($this->tdp, 160000, 930000)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà ouverte'));
         $this->op($this->tdp, 'achat_uv:especes', 5000)->assertSessionMissing('error');
         $this->assertSame($demain->id, (int) Operation::latest('id')->firstOrFail()->session_caisse_id);
+        $this->assertSame(2, SessionCaisse::where('tete_de_pont_id', $this->t1->id)->count());
     }
 
     public function test_ecran_caisse_de_la_tete_de_pont_ouvrir_et_fermer(): void
     {
-        // Trois gros onglets ; caisse fermée : un bouton « Ouvrir la caisse », puis direction la saisie
+        // Trois gros onglets ; toute première fois : soldes d'ouverture, puis direction la saisie
         $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('pos-onglets', false)
             ->assertSee('Ouvrir la caisse')->assertDontSee('🔒 Fermer la caisse');
         $this->open($this->tdp, 100000, 1000000)->assertRedirect(route('saisie'));
         $this->op($this->tdp, 'achat_uv:especes', 50000);
 
-        // Caisse ouverte : espèces comptées puis « Fermer la caisse » (journée bloquée, lendemain ouvert)
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Fermer la caisse')->assertSee('data-theo="150000"', false)
-            ->assertSee('name="bloquer" value="1"', false);
-        $this->actingAs($this->tdp)->post(route('sessions.close', $this->sessionT1()), ['solde_ferm_especes' => '150 000', 'confirm' => '1', 'bloquer' => '1'])
+        // Caisse ouverte : espèces comptées puis « Fermer la caisse »
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('🔒 Fermer la caisse')->assertSee('data-theo="150000"', false)
+            ->assertDontSee('Ouvrir la caisse');
+        $this->actingAs($this->tdp)->post(route('sessions.close', $this->jourT1('2026-11-29')), ['solde_ferm_especes' => '150 000', 'confirm' => '1'])
             ->assertSessionHas('success');
         $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Caisse fermée')->assertSee('Continuer la saisie')->assertDontSee('Ouvrir la caisse');
         // L'administrateur garde l'écran complet des sessions
         $this->actingAs($this->admin)->get(route('sessions'))->assertSee('Sessions de caisse')->assertDontSee('pos-onglets', false);
     }
 
-    public function test_cloture_des_especes_avec_blocage_de_la_journee(): void
+    public function test_journee_en_retard_a_cloturer_sans_bloquer_la_saisie(): void
     {
         $this->open($this->tdp, 100000, 1000000);
-        $this->op($this->tdp, 'achat_uv:especes', 50000);
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('name="bloquer"', false);
-        $this->actingAs($this->tdp)->post(route('sessions.close', $this->sessionT1()), ['solde_ferm_especes' => '150000', 'confirm' => '1', 'bloquer' => '1'])
-            ->assertSessionHas('success', fn ($m) => str_contains($m, 'bloquée'));
-        $this->assertSame(['2026-11-30', 150000], [$this->sessionT1()->journeeIso(), (int) $this->sessionT1()->solde_ouv_especes]);
+        Carbon::setTestNow('2026-12-02 08:00:00');
+        // Trois jours plus tard : la saisie se fait sur le 02/12 (journées sans opération sautées)
+        $this->op($this->tdp, 'achat_uv:especes', 1000)->assertSessionMissing('error');
+        $this->assertSame('2026-12-02', Operation::latest('id')->first()->journeeIso());
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertSee('Journée du <strong>29/11/2026</strong> à clôturer', false);
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('À clôturer')->assertSee('Clôturer la journée du 29/11/2026')
+            ->assertSee('La saisie continue normalement sur la journée du');
+        $this->cloturer($this->tdp, '2026-11-29', 100000)->assertSessionMissing('error');
+        $this->assertSame(2, SessionCaisse::count());
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Fermer la caisse')->assertSee('data-theo="101000"', false);
     }
 
-    public function test_cloture_des_especes_seulement_puis_fermeture_a_l_ouverture_suivante(): void
+    public function test_ancienne_cloture_des_especes_terminee_par_la_tete_de_pont(): void
     {
+        // Journée dont les espèces ont été comptées avec l'ancienne clôture en deux temps
         $this->open($this->tdp, 100000, 1000000);
         $this->op($this->tdp, 'achat_uv:especes', 50000);
-        // Une saisie en attente SANS espèces n'empêche pas de compter la caisse
-        $this->op($this->agent, 'achat_uv:credit', 20000, '76000002')->assertSessionMissing('error');
-        $this->close($this->tdp, 150000, 0)->assertSessionMissing('error');
-        $credit20 = Operation::where('statut', 'en_attente')->firstOrFail();
-
-        // Le soir (depuis la maison) : opérations sans espèces possibles, espèces refusées
-        $this->op($this->tdp, 'achat_uv:credit', 200000)->assertSessionMissing('error');
-        $this->op($this->tdp, 'appro_uv:banque', 300000, '')->assertSessionMissing('error');
+        $this->jourT1('2026-11-29')->update(['closed_at' => now(), 'solde_ferm_especes' => 150000, 'theorique_especes' => 150000, 'ecart_especes' => 0]);
         $this->op($this->tdp, 'achat_uv:especes', 10000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
-        $this->op($this->tdp, 'reglement_especes:especes', 10000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
-        $especes = Operation::where('type_op', 'achat_uv')->where('reglement', 'especes')->firstOrFail();
-        $this->actingAs($this->tdp)->post(route('operations.cancel', $especes), ['motif' => 'Erreur'])->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
-        $credit = Operation::where('reglement', 'credit')->where('montant', 200000)->firstOrFail();
-        $this->actingAs($this->tdp)->put(route('operations.update', $credit), ['tile' => 'achat_uv:especes', 'montant' => '200000', 'montant_confirme' => '200000', 'pdv_numero' => '76000001', 'motif_modification' => 'Payé cash'])
-            ->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
-        $this->assertSame(150000, $this->sessionT1()->solde_ferm_especes);
-
-        // L'écran de saisie ne propose plus d'opération en espèces
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('Espèces clôturées')
-            ->assertDontSee('data-tile="achat_uv:especes"', false)->assertDontSee('data-tile="retour_uv:especes"', false)
-            ->assertDontSee('data-tile="appro_uv:especes"', false);
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertOk()->assertSee('Espèces clôturées')->assertDontSee('data-open-dialog="closeSessionModal"', false);
-
-        // Après 04:00 le lendemain : saisie bloquée jusqu'à l'ouverture de la journée
-        Carbon::setTestNow('2026-11-30 08:00:00');
-        $this->op($this->tdp, 'achat_uv:credit', 1000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Ouvrez la session du jour'));
-        // Ouverture refusée tant qu'une saisie reste en attente sur la veille
-        $this->open($this->tdp, 150000, 1030000)->assertSessionHas('error', fn ($m) => str_contains($m, 'en attente'));
-        $this->actingAs($this->tdp)->post(route('operations.validate', $credit20))->assertSessionMissing('error');
-
-        // Ouverture : la veille est fermée avec le stock UV théorique (1 000 000 − 50 000 − 20 000 − 200 000 + 300 000)
-        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('1 030 000');
-        $this->open($this->tdp, 150000, 1030000)->assertSessionMissing('error');
-        $veille = SessionCaisse::where('tete_de_pont_id', $this->t1->id)->whereDate('journee', '2026-11-29')->firstOrFail();
-        $this->assertSame('fermee', $veille->statut);
-        $this->assertSame(1030000, $veille->solde_ferm_uv);
-        $this->assertSame(0, $veille->ecart_uv);
-        $this->assertSame(150000, $veille->solde_ferm_especes);
-        $jour = $this->sessionT1();
-        $this->assertSame('2026-11-30', $jour->journeeIso());
-        $this->assertSame(0, $jour->ecart_report_uv);
-        $this->assertSame(0, $jour->ecart_report_especes);
+        $this->op($this->tdp, 'appro_uv:banque', 300000, '')->assertSessionMissing('error');
+        $this->actingAs($this->tdp)->get(route('sessions'))->assertSee('Espèces déjà comptées')->assertSee('Clôturer la journée du 29/11/2026');
+        $this->actingAs($this->tdp)->post(route('sessions.close', $this->jourT1('2026-11-29')), ['solde_ferm_especes' => '150000', 'confirm' => '1'])->assertSessionMissing('error');
+        $v = $this->jourT1('2026-11-29');
+        $this->assertSame(['fermee', 150000, 1250000], [$v->statut, (int) $v->solde_ferm_especes, (int) $v->solde_ferm_uv]);
+        $this->assertSame([150000, 1250000], [(int) $this->jourT1('2026-11-30')->solde_ouv_especes, (int) $this->jourT1('2026-11-30')->solde_ouv_uv]);
     }
 
     public function test_journee_cloturee_verrouillee(): void
@@ -521,18 +521,17 @@ class CaisseTest extends TestCase
         $this->open($this->tdp, 100000, 1000000);
         $this->op($this->tdp, 'achat_uv:especes', 50000);
         $op = Operation::firstOrFail();
-        $this->close($this->tdp, 150000, 950000);
+        $this->cloturer($this->tdp, '2026-11-29', 150000);
 
         $this->actingAs($this->tdp)->put(route('operations.update', $op), ['tile' => 'achat_uv:especes', 'montant' => '10000', 'montant_confirme' => '10000', 'pdv_numero' => '76000001'])
-            ->assertSessionHas('error', fn ($m) => str_contains($m, 'Espèces clôturées'));
+            ->assertSessionHas('error', fn ($m) => str_contains($m, 'clôturée'));
         $this->actingAs($this->admin)->delete(route('operations.destroy', $op))->assertSessionHas('error');
         $this->actingAs($this->tdp)->post(route('operations.cancel', $op), ['motif' => 'Erreur'])->assertSessionHas('error');
-        $this->op($this->tdp, 'achat_uv:especes', 1000)->assertSessionHas('error');
-        $this->close($this->tdp, 1, 1)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà clôturée'));
+        $this->cloturer($this->tdp, '2026-11-29', 1)->assertSessionHas('error', fn ($m) => str_contains($m, 'déjà clôturée'));
 
         $this->assertSame(50000, $op->fresh()->montant);
         $this->assertSame('validee', $op->fresh()->statut);
-        $this->assertSame(150000, $this->sessionT1()->solde_ferm_especes);
+        $this->assertSame(150000, $this->jourT1('2026-11-29')->solde_ferm_especes);
     }
 
     /* ---------- Rapports ---------- */
@@ -789,29 +788,24 @@ class CaisseTest extends TestCase
         $this->actingAs($this->tdp)->get(route('validation'))->assertOk()->assertSee('Montant inhabituellement petit');
     }
 
-    public function test_session_de_la_veille_non_cloturee_bloque_la_saisie(): void
+    public function test_veille_non_cloturee_ne_bloque_plus_la_saisie(): void
     {
-        $this->open($this->tdp, 1000000, 5000000);                       // session du 29/11
+        $this->open($this->tdp, 1000000, 5000000);                       // journée du 29/11
         $this->op($this->agent, 'achat_uv:especes', 100000)->assertSessionMissing('error');
         $pending = Operation::firstOrFail();
 
-        // 30/11 à 02:00 : encore avant l'heure de bascule (04:00) → saisie acceptée
-        Carbon::setTestNow('2026-11-30 02:00:00');
-        $this->op($this->tdp, 'achat_uv:especes', 200000)->assertSessionMissing('error');
-
-        // 30/11 à 05:00 : la session du 29/11 aurait dû être clôturée → saisie bloquée pour tous
+        // Le 30/11 : tout le monde saisit sur le 30/11, la veille reste à clôturer
         Carbon::setTestNow('2026-11-30 05:00:00');
-        $this->op($this->tdp, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
-        $this->op($this->agent, 'achat_uv:especes', 300000)->assertSessionHas('error', fn ($m) => str_contains($m, 'Saisie bloquée'));
-        $this->assertSame(2, Operation::count());
-        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertSee('non clôturée')->assertSee('🔒 Saisie bloquée')->assertSee("La journée du 29/11 n'est pas fermée", false);
-
-        // La tête de pont peut toujours valider, clôturer, puis ouvrir la journée : la saisie reprend
-        $this->actingAs($this->tdp)->post(route('operations.validate', $pending))->assertSessionMissing('error');
-        $this->close($this->tdp, 1300000, 4700000)->assertSessionMissing('error');
-        $this->open($this->tdp, 1300000, 4700000)->assertSessionMissing('error');
         $this->op($this->tdp, 'achat_uv:especes', 300000)->assertSessionMissing('error');
-        $this->assertSame('2026-11-30', Operation::latest('id')->first()->journeeIso());
+        $this->op($this->agent, 'achat_uv:especes', 300000)->assertSessionMissing('error');
+        $this->assertSame(['2026-11-29', '2026-11-30', '2026-11-30'], Operation::orderBy('id')->get()->map->journeeIso()->all());
+        $this->actingAs($this->tdp)->get(route('saisie'))->assertOk()->assertDontSee('Saisie bloquée')->assertSee('à clôturer');
+
+        // Clôture de la veille : l'opération en attente est d'abord reportée
+        $this->actingAs($this->tdp)->post(route('sessions.reporter', $this->jourT1('2026-11-29')))->assertSessionHas('success');
+        $this->assertSame('2026-11-30', $pending->fresh()->journeeIso());
+        $this->cloturer($this->tdp, '2026-11-29', 1000000)->assertSessionMissing('error');
+        $this->assertSame(1000000, (int) $this->jourT1('2026-11-30')->solde_ouv_especes);
     }
 
     public function test_sauvegarde_de_la_base_et_telechargement_reserve_a_l_admin(): void
@@ -970,8 +964,9 @@ class CaisseTest extends TestCase
 
         // Session clôturée puis vidée : opérations supprimées, session rouverte, SMS intacts
         $this->actingAs($this->tdp)->post(route('operations.validate', Operation::where('statut', 'en_attente')->where('tete_de_pont_id', $this->t1->id)->firstOrFail()));
-        $this->close($this->tdp, 130000, 770000, 'test');
+        $this->cloturer($this->tdp, '2026-11-29', 130000, 'test')->assertSessionMissing('error');
         $this->assertTrue($s->fresh()->especesCloturees());
+        $this->assertSame(2, SessionCaisse::where('tete_de_pont_id', $this->t1->id)->count()); // 30/11 ouverte automatiquement, vide
         $this->actingAs($this->admin)->withSession(['ctx_tdp_id' => $this->t1->id])->get(route('sessions'))->assertSee('Vider la session');
         $this->actingAs($this->tdp)->get(route('sessions'))->assertDontSee('Vider la session');
 

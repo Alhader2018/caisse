@@ -523,9 +523,10 @@ class AppCommercialTest extends TestCase
 
         $page = $this->actingAs($this->tdp)->get(route('demandes'))->assertOk();
         $page->assertSee('Demandes des commerciaux')->assertSee('94 95 22 21')->assertSee('Boutique Awa')
-            ->assertSee('Badji')->assertSee('Djibo')->assertSee('Numéros chargés, retirés et versements')
+            ->assertSee('Badji')->assertSee('Djibo')->assertSee('Numéros chargés, retours et versements')
             ->assertSee('PDV d’un autre commercial'); // 90966439 est dans le portefeuille de Djibo
-        $this->assertSame(['nombre' => 3, 'achat' => 2000000, 'retrait' => 6500000, 'versement' => 0, 'en_attente' => 3], $page->viewData('totaux'));
+        // Les montants ne comptent qu'une fois les demandes validées
+        $this->assertSame(['nombre' => 3, 'achat' => 0, 'retrait' => 0, 'versement' => 0, 'en_attente' => 3], $page->viewData('totaux'));
 
         $p2 = $this->actingAs($this->tdp)->get(route('demandes', ['commercial' => $this->badji->id]))->assertOk();
         $this->assertCount(2, $p2->viewData('liste'));
@@ -578,6 +579,16 @@ class AppCommercialTest extends TestCase
         // Les rejetées ne comptent pas dans les totaux
         $page = $this->actingAs($this->tdp)->get(route('demandes'));
         $this->assertSame(1500000, $page->viewData('totaux')['retrait']);
+        // Solde par commercial : demandes validées, achat − retour ; une demande en attente n'y compte pas
+        $this->demande($s, ['client_id' => 'v4', 'type' => 'achat', 'montant' => 250000]);
+        $g = $this->actingAs($this->tdp)->get(route('demandes'))->assertSee('Solde achat − retour')->viewData('parCommercial')->first();
+        $this->assertSame([400000, 1500000, 1, 250000], [$g['achat'], $g['retrait'], $g['en_attente'], $g['en_attente_montant']]);
+        $this->actingAs($this->tdp)->get(route('demandes'))->assertSee(fcfa(400000 - 1500000, true), false);
+        // Période : du / au
+        $hier = now()->subDay()->toDateString();
+        $this->actingAs($this->tdp)->get(route('demandes', ['date' => $hier, 'au' => now()->toDateString()]))->assertOk()
+            ->assertSee('du ' . now()->subDay()->format('d/m/Y'));
+        $this->assertCount(0, $this->actingAs($this->tdp)->get(route('demandes', ['date' => $hier]))->viewData('parCommercial'));
     }
 
     public function test_nouveau_numero_ou_nouveau_telephone_coupe_l_ancien(): void

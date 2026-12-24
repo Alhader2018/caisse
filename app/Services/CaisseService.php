@@ -16,8 +16,10 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Règles de gestion de la caisse, appliquées côté serveur :
- * - une seule session par jour et par tête de pont ;
- * - écart de report calculé à l'ouverture (motif obligatoire) ;
+ * - une seule session par jour et par tête de pont ; les journées se gèrent par date : la tête de pont saisit ses
+ *   soldes d'ouverture une seule fois, puis chaque journée s'ouvre toute seule (soldes de la veille) ;
+ * - une journée non clôturée ne bloque pas la saisie : elle reste « à clôturer », dans l'ordre des dates ;
+ * - écart de report calculé à l'ouverture manuelle (motif obligatoire) ;
  * - soldes espèces / UV jamais négatifs ;
  * - une session fermée est verrouillée ;
  * - clôture impossible tant que des opérations sont en attente ;
@@ -32,12 +34,144 @@ class CaisseService
 
     /* ==================== Lectures ==================== */
 
+    /**
+     * Journée courante de la tête de pont, où vont les nouvelles opérations :
+     * - celle d'aujourd'hui si elle est ouverte ;
+     * - aujourd'hui déjà clôturé (le soir) : la journée suivante, ouverte à la clôture ;
+     * - sinon elle est créée automatiquement avec les soldes de fermeture de la précédente (même non clôturée :
+     *   soldes calculés, mis à jour à sa clôture). Null tant que la tête de pont n'a jamais saisi ses soldes d'ouverture.
+     */
     public function openSession(int $tdpId): ?SessionCaisse
     {
-        return SessionCaisse::where('tete_de_pont_id', $tdpId)
-            ->where('statut', 'ouverte')
-            ->orderByDesc('journee')
-            ->first();
+        $today = self::today();
+        $courante = $this->trouverCourante($tdpId, $today);
+        if ($courante || !SessionCaisse::where('tete_de_pont_id', $tdpId)->exists()) {
+            return $courante;
+        }
+        return DB::transaction(function () use ($tdpId, $today) {
+            TeteDePont::whereKey($tdpId)->lockForUpdate()->first();
+            if ($courante = $this->trouverCourante($tdpId, $today)) {
+                return $courante;
+            }
+            $jour = $this->sessionForDay($tdpId, $today);
+            $journee = $today;
+            if ($jour) { // aujourd'hui clôturé : la suite part après la dernière journée
+                $derniere = SessionCaisse::where('tete_de_pont_id', $tdpId)->orderByDesc('journee')->first();
+                $journee = \Illuminate\Support\Carbon::parse($derniere->journeeIso())->addDay()->toDateString();
+            }
+            return $this->creerJournee($tdpId, $journee);
+        });
+    }
+
+    private function trouverCourante(int $tdpId, string $today): ?SessionCaisse
+    {
+        $jour = $this->sessionForDay($tdpId, $today);
+        if ($jour && $jour->isOpen()) {
+            return $jour;
+        }
+        if ($jour) {
+            return SessionCaisse::where('tete_de_pont_id', $tdpId)->where('statut', 'ouverte')
+                ->whereDate('journee', '>', $today)->orderBy('journee')->first();
+        }
+        return null;
+    }
+
+    /** Journées antérieures à la journée courante encore ouvertes (à clôturer, de la plus ancienne à la plus récente). */
+    public function journeesACloturer(int $tdpId, ?SessionCaisse $courante = null): Collection
+    {
+        $courante ??= $this->openSession($tdpId);
+        if (!$courante) {
+            return collect();
+        }
+        return SessionCaisse::where('tete_de_pont_id', $tdpId)->where('statut', 'ouverte')
+            ->whereDate('journee', '<', $courante->journeeIso())->orderBy('journee')->get();
+    }
+
+    /** Opérations non validées de toutes les journées ouvertes de la tête de pont. */
+    public function nbEnAttente(int $tdpId): int
+    {
+        return Operation::where('tete_de_pont_id', $tdpId)->where('statut', 'en_attente')
+            ->whereIn('session_caisse_id', SessionCaisse::where('tete_de_pont_id', $tdpId)->where('statut', 'ouverte')->select('id'))
+            ->count();
+    }
+
+    /** Soldes de fin d'une journée : comptés si elle est clôturée, sinon calculés par ses opérations validées. */
+    public function soldesFin(SessionCaisse $s): array
+    {
+        if (!$s->isOpen()) {
+            return [(int) $s->solde_ferm_especes, (int) $s->solde_ferm_uv];
+        }
+        $sum = $this->summary($s);
+        return [$s->especesCloturees() ? (int) $s->solde_ferm_especes : $sum['theorique_esp'], $sum['theorique_uv']];
+    }
+
+    /**
+     * Ouverture automatique d'une journée (à la date des opérations) : soldes de fin de la journée précédente.
+     * Une journée précédente aux espèces déjà comptées (ancienne clôture en deux temps) est fermée au passage.
+     */
+    private function creerJournee(int $tdpId, string $journee): ?SessionCaisse
+    {
+        $prev = SessionCaisse::where('tete_de_pont_id', $tdpId)->whereDate('journee', '<', $journee)->orderByDesc('journee')->first();
+        if (!$prev) {
+            return null;
+        }
+        if ($prev->isOpen() && $prev->especesCloturees()
+            && !Operation::where('session_caisse_id', $prev->id)->where('statut', 'en_attente')->exists()) {
+            $this->fermerSession($prev);
+            $prev->refresh();
+        }
+        [$esp, $uv] = $this->soldesFin($prev);
+        $n = SessionCaisse::create([
+            'tete_de_pont_id'      => $tdpId,
+            'journee'              => $journee,
+            'statut'               => 'ouverte',
+            'opened_at'            => now(),
+            'opened_by'            => null,
+            'solde_ouv_especes'    => $esp,
+            'solde_ouv_uv'         => $uv,
+            'previous_session_id'  => $prev->id,
+            'ouverture_auto'       => true,
+            'report_ref_especes'   => $esp,
+            'report_ref_uv'        => $uv,
+            'ecart_report_especes' => 0,
+            'ecart_report_uv'      => 0,
+        ]);
+        AuditLog::record(null, 'session.open', 'session', $n->id,
+            "Ouverture automatique du {$journee} · Esp " . Caisse::formatF($esp) . ' / UV ' . Caisse::formatF($uv), [], $tdpId);
+        $this->recalerSuivantes($n);
+        return $n;
+    }
+
+    /**
+     * Les journées ouvertes automatiquement après $s reprennent les soldes de fin de la journée précédente
+     * (après une validation, une annulation ou la clôture d'une journée antérieure).
+     */
+    private function recalerSuivantes(SessionCaisse $s): void
+    {
+        $prev = $s;
+        $suivantes = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->whereDate('journee', '>', $s->journeeIso())->orderBy('journee')->get();
+        foreach ($suivantes as $n) {
+            if (!$n->isOpen() || !$n->ouverture_auto) {
+                break;
+            }
+            [$esp, $uv] = $this->soldesFin($prev->fresh());
+            if ((int) $n->solde_ouv_especes !== $esp || (int) $n->solde_ouv_uv !== $uv || (int) $n->previous_session_id !== $prev->id) {
+                $n->update(['solde_ouv_especes' => $esp, 'solde_ouv_uv' => $uv, 'report_ref_especes' => $esp, 'report_ref_uv' => $uv,
+                    'previous_session_id' => $prev->id]);
+            }
+            $prev = $n;
+        }
+    }
+
+    /** Journée qui suit $s (créée si besoin : lendemain, ou aujourd'hui pour une journée passée). */
+    private function journeeSuivante(SessionCaisse $s): SessionCaisse
+    {
+        $n = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->whereDate('journee', '>', $s->journeeIso())->orderBy('journee')->first();
+        if ($n) {
+            return $n;
+        }
+        $journee = $s->journeeIso() < self::today() ? self::today() : \Illuminate\Support\Carbon::parse($s->journeeIso())->addDay()->toDateString();
+        return $this->creerJournee((int) $s->tete_de_pont_id, $journee);
     }
 
     public function sessionForDay(int $tdpId, string $journee): ?SessionCaisse
@@ -46,21 +180,12 @@ class CaisseService
     }
 
     /**
-     * Session d'un jour précédent restée ouverte au-delà de l'heure de bascule (04:00 par défaut) :
-     * la saisie y est bloquée tant qu'elle n'est pas clôturée (sinon les opérations du jour
-     * seraient datées de la veille et les bilans faussés).
+     * Ancienne règle (saisie bloquée tant que la veille n'est pas clôturée) : abandonnée avec la gestion par date.
+     * La journée courante s'ouvre toute seule ; une journée non clôturée reste « à clôturer » sans bloquer la saisie.
      */
     public function isStale(?SessionCaisse $s): bool
     {
-        if (!$s || !$s->isOpen()) {
-            return false;
-        }
-        $bascule = (string) config('caisse.heure_bascule', '04:00');
-        if (!preg_match('/^\d{1,2}:\d{2}$/', $bascule)) {
-            $bascule = '04:00';
-        }
-        $limite = \Illuminate\Support\Carbon::parse($s->journeeIso() . ' ' . $bascule)->addDay();
-        return now()->greaterThanOrEqualTo($limite);
+        return false;
     }
 
     /**
@@ -321,6 +446,12 @@ class CaisseService
         return DB::transaction(function () use ($user, $tdpId, $ouvEsp, $ouvUv, $motif, $today) {
             TeteDePont::whereKey($tdpId)->lockForUpdate()->firstOrFail();
 
+            // Gestion par date : les soldes d'ouverture ne se saisissent qu'une fois, ensuite chaque journée s'ouvre seule
+            if (SessionCaisse::where('tete_de_pont_id', $tdpId)->exists()) {
+                $courante = $this->openSession($tdpId);
+                throw new CaisseException('La caisse est déjà ouverte : les journées s\'ouvrent automatiquement'
+                    . ($courante ? ' (journée en cours : ' . \Illuminate\Support\Carbon::parse($courante->journeeIso())->format('d/m/Y') . ').' : '.'));
+            }
             $stillOpen = $this->openSession($tdpId);
             if ($stillOpen) {
                 if ($stillOpen->journeeIso() === $today) {
@@ -399,7 +530,13 @@ class CaisseService
         return DB::transaction(function () use ($session) {
             TeteDePont::whereKey($session->tete_de_pont_id)->lockForUpdate()->firstOrFail();
             $s = $this->lockSession($session->id);
-            $suivante = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->where('journee', '>', $s->journee)->exists();
+            // Journées suivantes ouvertes automatiquement et encore vides : supprimées avec
+            $suivantes = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->whereDate('journee', '>', $s->journeeIso())->get();
+            $vides = $suivantes->filter(fn ($n) => $n->ouverture_auto && $n->isOpen() && !Operation::withTrashed()->where('session_caisse_id', $n->id)->exists());
+            if ($vides->count() === $suivantes->count()) {
+                SessionCaisse::whereIn('id', $vides->pluck('id'))->delete();
+            }
+            $suivante = $vides->count() !== $suivantes->count();
             if ($suivante) {
                 throw new CaisseException("Seule la dernière session d'une tête de pont peut être vidée : des sessions plus récentes reposent sur ses soldes.");
             }
@@ -437,14 +574,15 @@ class CaisseService
     }
 
     /**
-     * Clôture du soir : SEULES les espèces sont comptées et figées (écart espèces calculé). La session reste
-     * ouverte aux opérations sans espèces — tracées par le relevé de l'opérateur — jusqu'à l'ouverture de la
-     * journée suivante, qui la ferme automatiquement.
+     * Clôture d'une journée par la tête de pont : espèces comptées (écart expliqué), stock UV calculé.
+     * Les journées se clôturent dans l'ordre des dates, sans opération en attente (validées, reportées au
+     * lendemain ou annulées). La journée suivante existe aussitôt (ouverte automatiquement) et reprend ces soldes :
+     * après la clôture du soir, les opérations vont sur le lendemain.
      */
     public function closeSession(User $user, SessionCaisse $session, int $fermEsp, ?string $note): SessionCaisse
     {
         if (!$user->canManage()) {
-            throw new CaisseException('Seule la tête de pont peut clôturer les espèces.');
+            throw new CaisseException('Seule la tête de pont peut clôturer la caisse.');
         }
         $this->assertTdpAccess($user, (int) $session->tete_de_pont_id);
         if ($fermEsp < 0) {
@@ -452,105 +590,100 @@ class CaisseService
         }
 
         return DB::transaction(function () use ($user, $session, $fermEsp, $note) {
+            $tdpId = (int) $session->tete_de_pont_id;
+            TeteDePont::whereKey($tdpId)->lockForUpdate()->firstOrFail();
             $s = $this->lockSession($session->id);
-            if (!$s->isOpen() || $s->especesCloturees()) {
-                throw new CaisseException('Les espèces de cette session sont déjà clôturées.');
+            $j = \Illuminate\Support\Carbon::parse($s->journeeIso())->format('d/m/Y');
+            if (!$s->isOpen()) {
+                throw new CaisseException("La journée du {$j} est déjà clôturée.");
             }
-            // Seules les saisies en attente qui touchent la caisse bloquent le comptage
-            $pending = Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->get(['type_op', 'reglement'])
-                ->filter(fn ($o) => Caisse::mouvementEspeces($o->type_op, $o->reglement))->count();
+            $avant = SessionCaisse::where('tete_de_pont_id', $tdpId)->where('statut', 'ouverte')->whereDate('journee', '<', $s->journeeIso())->orderBy('journee')->first();
+            if ($avant) {
+                throw new CaisseException('Clôturez d\'abord la journée du ' . \Illuminate\Support\Carbon::parse($avant->journeeIso())->format('d/m/Y') . ' (les journées se clôturent dans l\'ordre).');
+            }
+            $pending = Operation::where('session_caisse_id', $s->id)->where('statut', 'en_attente')->count();
             if ($pending > 0) {
-                throw new CaisseException("Clôture impossible : {$pending} opération(s) en espèces en attente. Validez-les ou annulez-les d'abord.");
+                throw new CaisseException("Clôture impossible : {$pending} opération(s) non validée(s) le {$j}. Validez-les, reportez-les au lendemain ou annulez-les.");
             }
 
             $sum = $this->summary($s);
+            $fermEsp = $s->especesCloturees() ? (int) $s->solde_ferm_especes : $fermEsp;
             $ecartEsp = $fermEsp - $sum['theorique_esp'];
             $note = trim((string) $note);
-            if ($ecartEsp !== 0 && mb_strlen($note) < 3) {
+            if ($ecartEsp !== 0 && !$s->especesCloturees() && mb_strlen($note) < 3) {
                 throw new CaisseException(
                     'Écart espèces constaté (' . Caisse::formatF($ecartEsp, true) . ") : expliquez l'écart dans l'observation avant de clôturer."
                 );
             }
 
             $s->update([
-                'closed_at'          => now(),
-                'closed_by'          => $user->id,
+                'statut'             => 'fermee',
+                'closed_at'          => $s->closed_at ?? now(),
+                'closed_by'          => $s->closed_by ?? $user->id,
                 'solde_ferm_especes' => $fermEsp,
                 'theorique_especes'  => $sum['theorique_esp'],
                 'ecart_especes'      => $ecartEsp,
-                'note'               => $note !== '' ? $note : null,
+                'theorique_uv'       => $sum['theorique_uv'],
+                'solde_ferm_uv'      => $sum['theorique_uv'],
+                'ecart_uv'           => 0,
+                'note'               => $note !== '' ? $note : $s->note,
             ]);
 
             AuditLog::record($user, 'session.close', 'session', $s->id,
-                "Clôture des espèces du {$s->journeeIso()} · Compté " . Caisse::formatF($fermEsp)
+                "Clôture du {$s->journeeIso()} · Compté " . Caisse::formatF($fermEsp)
                 . ' · Théorique ' . Caisse::formatF($sum['theorique_esp']) . ' · Écart ' . Caisse::formatF($ecartEsp, true)
-                . ($note !== '' ? " — {$note}" : ''),
-                ['ferm_esp' => $fermEsp, 'theo_esp' => $sum['theorique_esp'], 'ecart_esp' => $ecartEsp],
-                (int) $s->tete_de_pont_id
+                . ' · UV ' . Caisse::formatF($sum['theorique_uv']) . ($note !== '' ? " — {$note}" : ''),
+                ['ferm_esp' => $fermEsp, 'theo_esp' => $sum['theorique_esp'], 'ecart_esp' => $ecartEsp, 'ferm_uv' => $sum['theorique_uv']],
+                $tdpId
             );
 
+            $this->journeeSuivante($s);
+            $this->recalerSuivantes($s);
             return $s->fresh();
         });
     }
 
-    /**
-     * « Bloquer la journée » (tête de pont, après la clôture des espèces) : la journée est fermée pour de bon
-     * (plus aucune saisie, rapport définitif) et la journée suivante est ouverte aussitôt, avec les soldes
-     * reportés (espèces comptées, stock UV théorique). Les ravitaillements faits ensuite, même le soir depuis
-     * la maison, sont donc enregistrés sur le lendemain ; le matin, la saisie continue sans nouvelle ouverture.
-     */
+    /** Ancienne clôture en deux temps (espèces déjà comptées) : termine la journée. */
     public function bloquerJournee(User $user, SessionCaisse $session): SessionCaisse
     {
+        $s = $this->closeSession($user, $session, (int) $session->solde_ferm_especes, null);
+        return $this->journeeSuivante($s);
+    }
+
+    /**
+     * Opération non validée reportée sur la journée suivante (avant la clôture) : elle y attend sa validation.
+     */
+    public function reporterOperation(User $user, Operation $op): Operation
+    {
         if (!$user->canManage()) {
-            throw new CaisseException('Seule la tête de pont peut bloquer la journée.');
+            throw new CaisseException('Seule la tête de pont peut reporter une opération.');
         }
-        $this->assertTdpAccess($user, (int) $session->tete_de_pont_id);
+        $this->assertTdpAccess($user, (int) $op->tete_de_pont_id);
 
-        return DB::transaction(function () use ($user, $session) {
-            $tdpId = (int) $session->tete_de_pont_id;
-            TeteDePont::whereKey($tdpId)->lockForUpdate()->firstOrFail();
-            $s = $this->lockSession($session->id);
-            if (!$s->isOpen()) {
-                throw new CaisseException("La journée du {$s->journeeIso()} est déjà fermée.");
+        return DB::transaction(function () use ($user, $op) {
+            TeteDePont::whereKey($op->tete_de_pont_id)->lockForUpdate()->firstOrFail();
+            $s = $this->lockSession((int) $op->session_caisse_id);
+            $this->assertSessionEditable($s);
+            $op->refresh();
+            if ($op->statut !== 'en_attente') {
+                throw new CaisseException('Seule une opération non validée peut être reportée.');
             }
-            if (!$s->especesCloturees()) {
-                throw new CaisseException("Clôturez d'abord les espèces (comptage de la caisse), puis bloquez la journée.");
-            }
-            // Journée suivante : le lendemain de la session, et jamais avant aujourd'hui (session d'un jour précédent)
-            $suivante = \Illuminate\Support\Carbon::parse($s->journeeIso())->addDay()->toDateString();
-            if ($suivante < self::today()) {
-                $suivante = self::today();
-            }
-            if ($this->sessionForDay($tdpId, $suivante)) {
-                throw new CaisseException("Une session existe déjà pour la journée du {$suivante}.");
-            }
-
-            $this->fermerSession($s);
-            $s->refresh();
-            $esp = (int) $s->solde_ferm_especes;
-            $uv = (int) $s->solde_ferm_uv;
-            $n = SessionCaisse::create([
-                'tete_de_pont_id'      => $tdpId,
-                'journee'              => $suivante,
-                'statut'               => 'ouverte',
-                'opened_at'            => now(),
-                'opened_by'            => $user->id,
-                'solde_ouv_especes'    => $esp,
-                'solde_ouv_uv'         => $uv,
-                'previous_session_id'  => $s->id,
-                'report_ref_especes'   => $esp,
-                'report_ref_uv'        => $uv,
-                'ecart_report_especes' => 0,
-                'ecart_report_uv'      => 0,
-                'motif_report'         => null,
-            ]);
-
-            AuditLog::record($user, 'session.bloquer', 'session', $s->id,
-                "Journée du {$s->journeeIso()} bloquée · journée du {$suivante} ouverte (Esp " . Caisse::formatF($esp) . ' / UV ' . Caisse::formatF($uv) . ')',
-                ['session_suivante' => $n->id, 'ouv_esp' => $esp, 'ouv_uv' => $uv], $tdpId);
-
-            return $n;
+            $n = $this->journeeSuivante($s);
+            $op->update(['session_caisse_id' => $n->id, 'journee' => $n->journeeIso()]);
+            AuditLog::record($user, 'operation.reporter', 'operation', $op->id,
+                'Reportée du ' . $s->journeeIso() . ' au ' . $n->journeeIso() . ' : ' . $this->opSummary($op), [], (int) $op->tete_de_pont_id);
+            return $op;
         });
+    }
+
+    /** Toutes les opérations non validées d'une journée reportées sur la suivante. */
+    public function reporterTout(User $user, SessionCaisse $session): int
+    {
+        $ops = Operation::where('session_caisse_id', $session->id)->where('statut', 'en_attente')->get();
+        foreach ($ops as $op) {
+            $this->reporterOperation($user, $op);
+        }
+        return $ops->count();
     }
 
     /* ==================== Opérations ==================== */
@@ -601,17 +734,6 @@ class CaisseService
                     ? "Aucune session ouverte sur votre tête de pont : attendez l'ouverture de la journée."
                     : "Aucune session ouverte : ouvrez la session du jour avant de saisir.");
             }
-            if ($this->isStale($open)) {
-                $j = \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y');
-                if ($open->especesCloturees()) {
-                    throw new CaisseException($user->isAgent()
-                        ? "Saisie bloquée : la journée du {$j} est terminée. Attendez l'ouverture de la session du jour par la tête de pont."
-                        : "Saisie bloquée : la journée du {$j} est terminée. Ouvrez la session du jour (celle du {$j} sera fermée automatiquement).");
-                }
-                throw new CaisseException($user->isAgent()
-                    ? "Saisie bloquée : la session du {$j} n'a pas été clôturée par la tête de pont. Attendez la clôture et l'ouverture de la session du jour."
-                    : "Saisie bloquée : la session du {$j} est toujours ouverte. Validez ou annulez les opérations en attente, clôturez les espèces, puis ouvrez la session du jour.");
-            }
             $s = $this->lockSession($open->id);
             $this->assertEspecesOuvertes($s, $clean['type_op'], $clean['reglement']);
 
@@ -633,7 +755,7 @@ class CaisseService
                     throw new CaisseException('Tête de pont destinataire introuvable ou désactivée.');
                 }
                 $targetOpen = $this->openSession($mirrorTdpId);
-                if (!$targetOpen || $this->isStale($targetOpen)) {
+                if (!$targetOpen) {
                     throw new CaisseException("Transfert impossible pour le moment : « {$target->nom} » n'a pas de session ouverte aujourd'hui. Réessayez après son ouverture.");
                 }
             }
@@ -685,6 +807,10 @@ class CaisseService
                     "Transfert de {$this->fmt($op->montant)} vers {$target->label()} (réception #{$mirror->id} à accepter)", [], $tdpId);
             }
 
+            $this->recalerSuivantes($s);
+            if ($mirror) {
+                $this->recalerSuivantes($ts);
+            }
             return [
                 'operation' => $op,
                 'mirror' => $mirror,
@@ -757,6 +883,7 @@ class CaisseService
             AuditLog::record($user, 'operation.update', 'operation', $op->id,
                 "Modification : {$before} → " . $this->opSummary($op) . ($op->statut === 'validee' ? " — Motif : {$motif}" : ''),
                 [], (int) $op->tete_de_pont_id);
+            $this->recalerSuivantes($s);
             return $op;
         });
     }
@@ -780,6 +907,7 @@ class CaisseService
             $op->update(['statut' => 'validee', 'validated_by' => $user->id, 'validated_at' => now()]);
             AuditLog::record($user, $op->isTransfert() ? 'operation.transfert_accepte' : 'operation.validate', 'operation', $op->id,
                 ($op->isTransfert() ? 'Transfert accepté : ' : '') . $this->opSummary($op), [], (int) $op->tete_de_pont_id);
+            $this->recalerSuivantes($s);
             return $op;
         });
     }
@@ -844,6 +972,9 @@ class CaisseService
                 $why = ($op->type_op === 'appro_uv' ? 'Transfert refusé par ' : 'Transfert annulé par ') . ($source?->nom ?? 'l\'autre tête de pont') . " : {$motif}";
                 $twin->update(['statut' => 'annulee', 'motif_annulation' => mb_substr($why, 0, 1000), 'validated_by' => $user->id, 'validated_at' => now()]);
                 AuditLog::record($user, 'operation.cancel', 'operation', $twin->id, $this->opSummary($twin) . " — {$why}", [], (int) $twin->tete_de_pont_id);
+            }
+            foreach ($sessions as $sx) {
+                $this->recalerSuivantes($sx);
             }
             return $op;
         });

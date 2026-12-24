@@ -3,8 +3,10 @@
 @section('content')
 @use('App\Models\Demande')
 @php
-    $frDate = \Illuminate\Support\Carbon::parse($f['date'])->locale('fr')->isoFormat('dddd D MMMM YYYY');
-    $lien = fn (array $extra) => route('demandes', array_filter(array_merge(['date' => $f['date'], 'commercial' => $f['commercial'] ?: null, 'type' => $f['type'] ?: null, 'q' => $f['q'] ?: null], $extra), fn ($v) => $v !== null && $v !== ''));
+    $frDate = $f['au'] !== $f['date']
+        ? 'du ' . \Illuminate\Support\Carbon::parse($f['date'])->format('d/m/Y') . ' au ' . \Illuminate\Support\Carbon::parse($f['au'])->format('d/m/Y')
+        : \Illuminate\Support\Carbon::parse($f['date'])->locale('fr')->isoFormat('dddd D MMMM YYYY');
+    $lien = fn (array $extra) => route('demandes', array_filter(array_merge(['date' => $f['date'], 'au' => $f['au'] !== $f['date'] ? $f['au'] : null, 'commercial' => $f['commercial'] ?: null, 'type' => $f['type'] ?: null, 'q' => $f['q'] ?: null], $extra), fn ($v) => $v !== null && $v !== ''));
     $nomCommercial = $f['commercial'] ? optional($commerciaux->firstWhere('id', $f['commercial']))->nom : null;
 @endphp
 <style>
@@ -14,6 +16,7 @@
     .dm-achat { color:var(--danger); }
     .dm-retrait { color:var(--ok); }
     .dm-versement { color:var(--primary); }
+    .dm-solde { font-weight:800; }
     .dm-table td.num, .dm-table th.num { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
     .dm-table tfoot td { font-weight:700; border-top:2px solid var(--border-strong); }
     .dm-num { font-weight:700; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -29,19 +32,20 @@
     <div class="section-header">
         <div>
             <h2>Demandes des commerciaux <span class="badge badge-muted" style="margin-left:6px">{{ $totaux['nombre'] }}</span></h2>
-            <p class="hint" style="margin:2px 0 0">Achats UV, retraits et versements envoyés depuis l'application mobile SYDRACI · {{ $tdp?->nom ?? 'aucune tête de pont' }} · {{ $frDate }}</p>
+            <p class="hint" style="margin:2px 0 0">Achats UV, retours et versements envoyés depuis l'application mobile SYDRACI · {{ $tdp?->nom ?? 'aucune tête de pont' }} · {{ $frDate }}</p>
         </div>
         <div class="no-print" style="display:flex;gap:8px;flex-wrap:wrap">
             <a class="btn btn-sm" href="{{ $lien([]) }}">Actualiser</a>
             @if (auth()->user()->isAdmin())
                 <a class="btn btn-sm" href="{{ route('admin.controle-operateur', ['date' => $estAujourdhui ? null : $f['date']]) }}">Contrôle opérateur</a>
             @endif
-            <a class="btn btn-sm" href="{{ route('demandes.export', array_filter(['date' => $f['date'], 'commercial' => $f['commercial'] ?: null, 'type' => $f['type'] ?: null, 'q' => $f['q'] ?: null])) }}">⬇ Excel</a>
+            <a class="btn btn-sm" href="{{ route('demandes.export', array_filter(['date' => $f['date'], 'au' => $f['au'] !== $f['date'] ? $f['au'] : null, 'commercial' => $f['commercial'] ?: null, 'type' => $f['type'] ?: null, 'q' => $f['q'] ?: null])) }}">⬇ Excel</a>
         </div>
     </div>
 
     <form method="get" action="{{ route('demandes') }}" class="dm-filtres no-print">
-        <label>Date<input type="date" name="date" value="{{ $f['date'] }}" max="{{ now()->toDateString() }}" onchange="this.form.submit()"></label>
+        <label>Du<input type="date" name="date" value="{{ $f['date'] }}" max="{{ now()->toDateString() }}" onchange="this.form.submit()"></label>
+        <label>Au<input type="date" name="au" value="{{ $f['au'] }}" max="{{ now()->toDateString() }}" onchange="this.form.submit()"></label>
         <label>Commercial (CI)
             <select name="commercial" onchange="this.form.submit()">
                 <option value="">Tous</option>
@@ -54,7 +58,7 @@
             <select name="type" onchange="this.form.submit()">
                 <option value="">Tous</option>
                 <option value="achat" @selected($f['type'] === 'achat')>Achat UV</option>
-                <option value="retrait" @selected($f['type'] === 'retrait')>Retrait</option>
+                <option value="retrait" @selected($f['type'] === 'retrait')>Retour</option>
                 <option value="versement" @selected($f['type'] === 'versement')>Versement</option>
             </select>
         </label>
@@ -67,40 +71,53 @@
 
     <div class="kpi-grid" style="margin-bottom:14px">
         <article class="kpi-card"><div class="kpi-label">Demandes</div><div class="kpi-value">{{ $totaux['nombre'] }}</div><div class="kpi-meta">{{ $nomCommercial ? $nomCommercial : 'tous les commerciaux' }}</div></article>
-        <article class="kpi-card"><div class="kpi-label">Achats UV</div><div class="kpi-value dm-achat">{{ fcfa($totaux['achat']) }}</div><div class="kpi-meta">hors demandes rejetées</div></article>
-        <article class="kpi-card"><div class="kpi-label">Retraits</div><div class="kpi-value dm-retrait">{{ fcfa($totaux['retrait']) }}</div><div class="kpi-meta">hors demandes rejetées</div></article>
-        <article class="kpi-card"><div class="kpi-label">Versements</div><div class="kpi-value dm-versement">{{ fcfa($totaux['versement']) }}</div><div class="kpi-meta">espèces remises, hors rejetées</div></article>
+        <article class="kpi-card"><div class="kpi-label">Achats UV</div><div class="kpi-value dm-achat">{{ fcfa($totaux['achat']) }}</div><div class="kpi-meta">demandes validées</div></article>
+        <article class="kpi-card"><div class="kpi-label">Retours</div><div class="kpi-value dm-retrait">{{ fcfa($totaux['retrait']) }}</div><div class="kpi-meta">demandes validées</div></article>
+        <article class="kpi-card"><div class="kpi-label">Versements</div><div class="kpi-value dm-versement">{{ fcfa($totaux['versement']) }}</div><div class="kpi-meta">espèces remises, validées</div></article>
         <article class="kpi-card"><div class="kpi-label">En attente</div><div class="kpi-value">{{ $totaux['en_attente'] }}</div><div class="kpi-meta">{{ $peutTraiter ? 'à valider ou rejeter' : 'traitées par la tête de pont' }}</div></article>
     </div>
 
-    <h3 style="margin:18px 0 8px">Par commercial</h3>
+    <h3 style="margin:18px 0 8px">Solde par commercial <span class="hint" style="font-weight:400;font-size:13px">· demandes validées · {{ $frDate }}</span></h3>
+    @php
+        $tot = ['nombre' => $parCommercial->sum('nombre'), 'achat' => $parCommercial->sum('achat'), 'retrait' => $parCommercial->sum('retrait'),
+            'versement' => $parCommercial->sum('versement'), 'en_attente' => $parCommercial->sum('en_attente'), 'en_attente_montant' => $parCommercial->sum('en_attente_montant')];
+    @endphp
     <div class="table-wrap">
         <table class="dm-table">
-            <thead><tr><th>Commercial</th><th class="num">Demandes</th><th class="num">Achat</th><th class="num">Retrait</th><th class="num">Retrait − achat</th><th class="num">Versement</th><th class="num">En attente</th></tr></thead>
+            <thead><tr><th>Commercial</th><th class="num">Demandes</th><th class="num">Achat</th><th class="num">Retour</th><th class="num">Solde achat − retour</th><th class="num">Versement</th><th class="num">En attente</th></tr></thead>
             <tbody>
             @forelse ($parCommercial as $g)
-                @php $cid = $g['commercial']?->id; $actif = $f['commercial'] === $cid; @endphp
+                @php $cid = $g['commercial']?->id; $actif = $f['commercial'] === $cid; $solde = $g['achat'] - $g['retrait']; @endphp
                 <tr class="dm-ci-ligne {{ $actif ? 'actif' : '' }}" onclick="location.href='{{ $lien(['commercial' => $actif ? null : $cid]) }}'">
                     <td><a href="{{ $lien(['commercial' => $actif ? null : $cid]) }}" style="color:inherit;text-decoration:none"><strong>{{ $g['commercial']?->nom }}</strong></a> <span class="cell-sub" style="display:inline">{{ fpdv($g['commercial']?->numero) }}</span></td>
                     <td class="num">{{ $g['nombre'] }}</td>
                     <td class="num dm-achat">{{ $g['achat'] ? fcfa($g['achat']) : '' }}</td>
                     <td class="num dm-retrait">{{ $g['retrait'] ? fcfa($g['retrait']) : '' }}</td>
-                    <td class="num">{{ fcfa($g['retrait'] - $g['achat'], true) }}</td>
+                    <td class="num dm-solde">{{ fcfa($solde, true) }}</td>
                     <td class="num dm-versement">{{ $g['versement'] ? fcfa($g['versement']) : '' }}</td>
-                    <td class="num">{{ $g['en_attente'] ?: '' }}</td>
+                    <td class="num">@if ($g['en_attente']){{ $g['en_attente'] }} <span class="cell-sub" style="display:inline">({{ fcfa($g['en_attente_montant']) }})</span>@endif</td>
                 </tr>
             @empty
                 <tr><td colspan="7" class="empty-cell">Aucune demande pour ces filtres.</td></tr>
             @endforelse
             </tbody>
+            @if ($parCommercial->count() > 1)
+                <tfoot><tr>
+                    <td>Total</td><td class="num">{{ $tot['nombre'] }}</td>
+                    <td class="num dm-achat">{{ fcfa($tot['achat']) }}</td><td class="num dm-retrait">{{ fcfa($tot['retrait']) }}</td>
+                    <td class="num dm-solde">{{ fcfa($tot['achat'] - $tot['retrait'], true) }}</td>
+                    <td class="num dm-versement">{{ fcfa($tot['versement']) }}</td>
+                    <td class="num">@if ($tot['en_attente']){{ $tot['en_attente'] }} ({{ fcfa($tot['en_attente_montant']) }})@endif</td>
+                </tr></tfoot>
+            @endif
         </table>
     </div>
     @if ($parCommercial->isNotEmpty())<p class="hint no-print" style="margin:6px 0 0">Cliquez sur un commercial pour ne voir que ses demandes ; cliquez à nouveau pour les revoir toutes.</p>@endif
 
-    <h3 style="margin:22px 0 8px">Numéros chargés, retirés et versements{{ $nomCommercial ? ' · ' . $nomCommercial : '' }}</h3>
+    <h3 style="margin:22px 0 8px">Numéros chargés, retours et versements{{ $nomCommercial ? ' · ' . $nomCommercial : '' }}</h3>
     <div class="table-wrap">
         <table class="dm-table">
-            <thead><tr><th>Heure</th><th>Numéro</th><th>CI demandeur</th><th class="num">Achat</th><th class="num">Retrait</th><th class="num">Versement</th><th>Référence / SMS</th><th>Statut</th>@if ($peutTraiter)<th class="no-print">Action</th>@endif</tr></thead>
+            <thead><tr><th>Heure</th><th>Numéro</th><th>CI demandeur</th><th class="num">Achat</th><th class="num">Retour</th><th class="num">Versement</th><th>Référence / SMS</th><th>Statut</th>@if ($peutTraiter)<th class="no-print">Action</th>@endif</tr></thead>
             <tbody>
             @forelse ($liste as $d)
                 @php
