@@ -16,7 +16,12 @@ class ValidationController extends Controller
         $session = $tdp ? $caisse->openSession($tdp->id) : null;
         $filter = (string) $request->query('filtre', 'en_attente');
 
-        $ops = $session ? $session->operations()->with(['pdv', 'createdBy.commercial', 'validatedBy', 'liee.teteDePont'])->orderBy('id')->get() : collect();
+        // Journée courante, plus les opérations non validées des journées précédentes encore à clôturer
+        $anciennes = $session ? $caisse->journeesACloturer($tdp->id, $session)->pluck('id')->all() : [];
+        $ops = $session ? \App\Models\Operation::with(['pdv', 'createdBy.commercial', 'validatedBy', 'liee.teteDePont'])
+            ->where(fn ($q) => $q->where('session_caisse_id', $session->id)
+                ->orWhere(fn ($a) => $a->whereIn('session_caisse_id', $anciennes)->where('statut', 'en_attente')))
+            ->orderBy('id')->get() : collect();
         $counts = [
             'en_attente' => $ops->where('statut', 'en_attente')->count(),
             'validee' => $ops->where('statut', 'validee')->count(),
@@ -76,7 +81,7 @@ class ValidationController extends Controller
         $tdp = Context::tdp($request->user());
         $session = $tdp ? $caisse->openSession($tdp->id) : null;
         $demandes = $tdp ? \App\Models\Demande::where('tete_de_pont_id', $tdp->id)->where('statut', 'en_attente')->count() : 0;
-        return response()->json(['en_attente' => ($session ? $session->operations()->where('statut', 'en_attente')->count() : 0) + $demandes])
+        return response()->json(['en_attente' => ($session ? $caisse->nbEnAttente($tdp->id) : 0) + $demandes])
             ->header('Cache-Control', 'no-store');
     }
 }

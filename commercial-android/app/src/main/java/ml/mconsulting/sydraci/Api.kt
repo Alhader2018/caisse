@@ -65,6 +65,9 @@ object Api {
     /** Dernière version publiée dans la caisse (sans session). */
     fun version(r: Reglages): Reponse = appel(r, "GET", "/version", null, null)
 
+    /** Ouvre la connexion à la caisse pendant que le commercial tape son PIN : la vérification part aussitôt. */
+    fun prechauffer(r: Reglages): Reponse = version(r)
+
     /** Applique le profil renvoyé par /connexion ou /moi (nom, tête de pont, portefeuille à jour). */
     fun appliquerProfil(r: Reglages, json: JSONObject) {
         json.optJSONObject("commercial")?.let { c ->
@@ -108,12 +111,14 @@ object Api {
                 Reponse(statut, json, null)
             }
         } catch (e: IOException) {
+            cnx?.disconnect()
             Reponse(0, null, "Pas de connexion à la caisse : vérifiez internet. La demande partira dès le retour du réseau.")
         } catch (e: Exception) {
-            Reponse(0, null, "Erreur de communication (" + e.javaClass.simpleName + ").")
-        } finally {
             cnx?.disconnect()
+            Reponse(0, null, "Erreur de communication (" + e.javaClass.simpleName + ").")
         }
+        // Pas de disconnect() après une réponse lue en entier : la connexion HTTPS reste ouverte et sert à l'appel
+        // suivant (pas de nouvelle poignée de main TLS, plusieurs secondes de gagnées sur le réseau mobile).
     }
 }
 

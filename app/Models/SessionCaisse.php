@@ -16,6 +16,7 @@ class SessionCaisse extends Model
     {
         return [
             'journee'   => 'date:Y-m-d',
+            'ouverture_auto' => 'boolean',
             'opened_at' => 'datetime',
             'closed_at' => 'datetime',
             'solde_ouv_especes' => 'integer', 'solde_ouv_uv' => 'integer',

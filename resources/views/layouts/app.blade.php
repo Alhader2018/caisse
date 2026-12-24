@@ -8,7 +8,7 @@
     <meta name="csrf-refresh-url" content="{{ route('csrf.refresh') }}">
     <title>@yield('title', 'Caisse UV') · Caisse UV de la tête de pont</title>
     <link rel="icon" type="image/svg+xml" href="{{ asset('icons/icon.svg') }}">
-    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=44">
+    <link rel="stylesheet" href="{{ asset('css/app.css') }}?v=45">
     @php $modeIntegre = request()->boolean('embed'); @endphp
     @if ($modeIntegre)
         {{-- Page affichée dans une fenêtre d'une autre page (ex. Saisie depuis « SMS reçus ») : sans en-tête ni menus --}}
@@ -87,7 +87,13 @@
                         @endforelse
                     </select>
                 @endif
-                @if ($ctxOpen && $ctxStale)
+                @if (!empty($ctxACloturer) && !request()->routeIs('sessions'))
+            <div class="a-cloturer-bar no-print" role="status">
+                <span>📅 Journée du <strong>{{ \Illuminate\Support\Carbon::parse($ctxACloturer->journeeIso())->format('d/m/Y') }}</strong> à clôturer — la saisie continue sur la journée du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }}.</span>
+                <a href="{{ route('sessions') }}">Clôturer →</a>
+            </div>
+        @endif
+        @if ($ctxOpen && $ctxStale)
                     <a class="slim-session-pill stale" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Session d'un jour précédent">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · {{ $ctxOpen->especesCloturees() ? 'Ouvrir la journée' : 'À clôturer' }}</a>
                 @elseif ($ctxOpen && $ctxOpen->especesCloturees())
                     <a class="slim-session-pill closed" href="{{ $authUser->isAgent() ? route('saisie') : route('sessions') }}" title="Caisse comptée : opérations sans espèces seulement">Session du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }} · Espèces clôturées</a>
@@ -128,6 +134,18 @@
         <div class="print-only" style="margin-bottom:12px;font-size:13px;border-bottom:2px solid #000000;padding-bottom:8px">
             @yield('title') · {{ $ctxTdp?->label() }} · Journée {{ $ctxJournee }} · Imprimé le {{ now()->format('d/m/Y H:i') }}
         </div>
+        @if (!empty($ctxACloturer) && !request()->routeIs('sessions'))
+            <div class="a-cloturer-bar no-print" role="status">
+                <span>📅 Journée du <strong>{{ \Illuminate\Support\Carbon::parse($ctxACloturer->journeeIso())->format('d/m/Y') }}</strong> à clôturer — la saisie continue sur la journée du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }}.</span>
+                <a href="{{ route('sessions') }}">Clôturer →</a>
+            </div>
+        @endif
+        @if (!empty($ctxACloturer) && !request()->routeIs('sessions'))
+            <div class="a-cloturer-bar no-print" role="status">
+                <span>📅 Journée du <strong>{{ \Illuminate\Support\Carbon::parse($ctxACloturer->journeeIso())->format('d/m/Y') }}</strong> à clôturer — la saisie continue sur la journée du {{ \Illuminate\Support\Carbon::parse($ctxOpen->journeeIso())->format('d/m') }}.</span>
+                <a href="{{ route('sessions') }}">Clôturer →</a>
+            </div>
+        @endif
         @if ($ctxOpen && $ctxStale)
             <div class="stale-session-bar no-print" role="alert">
                 <div>

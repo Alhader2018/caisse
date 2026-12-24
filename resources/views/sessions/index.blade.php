@@ -18,7 +18,7 @@
     <div class="section-header">
         <div>
             <h2>Sessions de caisse</h2>
-            <p class="hint" style="margin:2px 0 0">Une seule session par jour : ouvrez-la le matin avec les soldes d'ouverture (espèces et UV). Le soir, clôturez <strong>les espèces</strong> (comptage de la caisse) ; les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu'à l'ouverture du lendemain, qui ferme la session. Ou bien <strong>🔒 bloquez la journée</strong> : elle est figée et la suite (même depuis la maison) part sur la journée suivante.</p>
+            <p class="hint" style="margin:2px 0 0">Journées gérées par date : les soldes d'ouverture se saisissent une seule fois, puis chaque journée s'ouvre toute seule avec les soldes de la veille. Le soir, <strong>clôturez la journée</strong> (espèces comptées) : la suite part sur la journée suivante. Une journée non clôturée ne bloque pas la saisie ; ses opérations non validées sont à valider, reporter ou annuler avant la clôture.</p>
         </div>
         <form class="no-print" method="get" action="{{ route('sessions') }}" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
             <select name="scope" style="width:auto" onchange="this.form.submit()">
@@ -242,14 +242,8 @@
                     <label for="closeSessionNote">Observation de fermeture <span class="hint" style="margin:0">(obligatoire s'il y a un écart)</span></label>
                     <input id="closeSessionNote" name="note" type="text" maxlength="1000" placeholder="Ex. RAS, écart expliqué…" value="{{ old('note') }}">
                 </div>
-                <label class="bloquer-choix" style="display:flex;gap:8px;align-items:flex-start;margin-top:12px;font-size:14px">
-                    <input type="checkbox" name="bloquer" value="1" @checked(old('bloquer')) style="margin-top:3px">
-                    <span><strong>🔒 Bloquer aussi la journée</strong> : plus aucune saisie sur le {{ \Illuminate\Support\Carbon::parse($open->journeeIso())->format('d/m/Y') }}.
-                        Les opérations faites ensuite, même ce soir depuis la maison, iront sur la journée du {{ \Illuminate\Support\Carbon::parse($lendemain)->format('d/m/Y') }}
-                        @if ($pendingCount > 0)<em>(validez d'abord les {{ $pendingCount }} opération(s) en attente)</em>@endif</span>
-                </label>
                 <div class="form-actions" style="margin-top:16px">
-                    <button type="submit" class="btn btn-danger">Clôturer les espèces</button>
+                    <button type="submit" class="btn btn-danger">Clôturer la journée</button>
                     <button type="button" class="btn" data-close>Annuler</button>
                 </div>
             </form>

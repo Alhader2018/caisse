@@ -2,10 +2,10 @@
 @section('title', 'Session')
 @section('content')
 {{--
-    Tête de pont : ouverture et fermeture de la caisse façon POS.
-    - Ouvrir : fond de caisse proposé (fermeture précédente), un bouton.
-    - Fermer : espèces comptées (écart en direct), un bouton ; la journée est bloquée et la suivante ouverte
-      aussitôt avec les soldes reportés (CaisseService::bloquerJournee) : rien à rouvrir le lendemain.
+    Tête de pont : caisse façon POS, journées gérées par date.
+    - Soldes d'ouverture saisis une seule fois ; ensuite chaque journée s'ouvre toute seule avec les soldes de la veille.
+    - Clôture de la plus ancienne journée ouverte : opérations non validées validées, reportées au lendemain ou annulées,
+      puis espèces comptées (écart en direct). La journée suivante reprend ces soldes.
 --}}
 @php
     $d = fn ($iso) => \Illuminate\Support\Carbon::parse($iso)->format('d/m/Y');
@@ -15,7 +15,87 @@
     @if (!$tdp)
         <p class="hint">Aucune tête de pont sélectionnée.</p>
 
-    @elseif ($open && $open->journeeIso() > $today)
+    @elseif (!$open)
+        {{-- Toute première ouverture : la tête de pont saisit ses soldes une seule fois, ensuite tout se fait par date --}}
+        @include('sessions.partials.pos-ouvrir', ['veilleOuverte' => null, 'pendingCount' => 0])
+
+    @elseif ($cible)
+        {{-- Journée à clôturer : la plus ancienne encore ouverte (les journées se clôturent dans l'ordre) --}}
+        @php
+            $enRetard = $cible->journeeIso() < $today;
+            $nbACloturer = $aCloturer->count();
+        @endphp
+        <div class="pos-carte">
+            <div class="pos-etat">
+                <span class="pos-pastille {{ $enRetard ? 'ferme' : 'ouvert' }}">● {{ $enRetard ? 'À clôturer' : 'Caisse ouverte' }}</span> journée du {{ $d($cible->journeeIso()) }}
+                @if ($nbACloturer > 1)<span class="hint">· {{ $nbACloturer }} journées en retard, à clôturer dans l'ordre</span>@endif
+            </div>
+            @if ($enRetard)
+                <p class="pos-note">La saisie continue normalement sur la journée du <strong>{{ $d($open->journeeIso()) }}</strong>. Clôturez cette journée dès que possible : ses soldes passent à la suivante.</p>
+            @endif
+            <div class="pos-chiffres">
+                <div><span>Espèces en caisse (calculé)</span><strong>{{ fcfa($cibleSummary['theorique_esp']) }}</strong></div>
+                <div><span>Stock UV (calculé)</span><strong>{{ fcfa($cibleSummary['theorique_uv']) }}</strong></div>
+                <div><span>Opérations validées</span><strong>{{ $cibleSummary['ops_count'] }}</strong></div>
+            </div>
+
+            @if ($enAttente->isNotEmpty())
+                {{-- Avant de clôturer : chaque opération non validée est validée, reportée au lendemain ou annulée --}}
+                <div class="pos-attente">
+                    <div class="pos-attente-titre">
+                        <strong>{{ $enAttente->count() }} opération(s) non validée(s)</strong>
+                        <span>à valider, reporter au lendemain ou annuler avant de clôturer</span>
+                        <form method="post" action="{{ route('sessions.reporter', $cible) }}" class="pos-inline" onsubmit="return confirm('Reporter les {{ $enAttente->count() }} opération(s) sur la journée suivante ?')">
+                            @csrf
+                            <button type="submit" class="btn">⏭ Tout reporter au lendemain</button>
+                        </form>
+                    </div>
+                    @foreach ($enAttente as $op)
+                        <div class="pos-op">
+                            <div class="pos-op-txt">
+                                <strong>{{ $op->shortLabel() }}</strong> · {{ $op->target() }}
+                                <span class="hint">{{ $op->heure }}@if ($op->createdBy) · {{ $op->createdBy->nom }}@endif</span>
+                            </div>
+                            <strong class="pos-op-montant">{{ fcfa($op->montant) }}</strong>
+                            <div class="pos-op-actions">
+                                <form method="post" action="{{ route('operations.validate', $op) }}" class="pos-inline">@csrf<button type="submit" class="btn btn-primary">✓ Valider</button></form>
+                                <form method="post" action="{{ route('operations.reporter', $op) }}" class="pos-inline">@csrf<button type="submit" class="btn">⏭ Reporter</button></form>
+                                <form method="post" action="{{ route('operations.cancel', $op) }}" class="pos-inline"
+                                      onsubmit="var m = prompt('Motif de l\'annulation :'); if (!m || m.trim().length < 3) return false; this.motif.value = m; return true;">
+                                    @csrf<input type="hidden" name="motif" value=""><button type="submit" class="btn btn-danger-soft">✕ Annuler</button>
+                                </form>
+                            </div>
+                        </div>
+                    @endforeach
+                </div>
+            @elseif ($cible->especesCloturees())
+                {{-- Ancienne clôture en deux temps : espèces déjà comptées --}}
+                <p class="pos-note">Espèces déjà comptées ({{ fcfa($cible->solde_ferm_especes) }}) : terminez la clôture.</p>
+                <form method="post" action="{{ route('sessions.close', $cible) }}" class="pos-form">
+                    @csrf
+                    <input type="hidden" name="confirm" value="1">
+                    <input type="hidden" name="solde_ferm_especes" value="{{ (int) $cible->solde_ferm_especes }}">
+                    <button type="submit" class="pos-gros-bouton rouge">🔒 Clôturer la journée du {{ $d($cible->journeeIso()) }}</button>
+                </form>
+            @else
+                <form method="post" action="{{ route('sessions.close', $cible) }}" id="posFermer" class="pos-form" autocomplete="off">
+                    @csrf
+                    <input type="hidden" name="confirm" value="1">
+                    <label for="posEspeces">Espèces comptées dans le tiroir (F)</label>
+                    <input id="posEspeces" name="solde_ferm_especes" type="text" inputmode="numeric" required placeholder="0"
+                           data-theo="{{ $cibleSummary['theorique_esp'] }}" value="{{ old('solde_ferm_especes') }}">
+                    <div id="posEcart" class="pos-ecart" aria-live="polite"></div>
+                    <div id="posNoteZone" hidden>
+                        <label for="posNote">Explication de l'écart (obligatoire)</label>
+                        <input id="posNote" name="note" type="text" maxlength="1000" placeholder="Ex. erreur de rendu monnaie" value="{{ old('note') }}">
+                    </div>
+                    <button type="submit" class="pos-gros-bouton rouge">🔒 {{ $enRetard ? 'Clôturer la journée du ' . $d($cible->journeeIso()) : 'Fermer la caisse' }}</button>
+                    <p class="pos-note">Le stock UV est celui calculé par les opérations. La journée suivante reprend ces soldes ; après la fermeture du soir, les opérations vont sur le lendemain.</p>
+                </form>
+            @endif
+        </div>
+
+    @else
         {{-- Caisse fermée ce soir : la suite part sur le lendemain --}}
         <div class="pos-carte pos-fermee">
             <div class="pos-etat"><span class="pos-pastille ferme">● Caisse fermée</span>@if ($veille) journée du {{ $d($veille->journeeIso()) }}@endif</div>
@@ -28,77 +108,9 @@
                 <a class="btn" href="{{ route('sessions.fiche', $veille) }}" target="_blank" rel="noopener">🖨️ Imprimer la fiche de fermeture</a>
             @endif
             <p class="pos-note">Les opérations suivantes, même ce soir depuis la maison, sont enregistrées sur la journée du
-                <strong>{{ $d($open->journeeIso()) }}</strong> (fond de caisse {{ fcfa($open->solde_ouv_especes) }}, UV {{ fcfa($open->solde_ouv_uv) }}). Rien à rouvrir demain matin.</p>
+                <strong>{{ $d($open->journeeIso()) }}</strong> (espèces {{ fcfa($open->solde_ouv_especes) }}, UV {{ fcfa($open->solde_ouv_uv) }}). Rien à rouvrir demain matin.</p>
             <a class="pos-gros-bouton bleu" href="{{ route('saisie') }}">✍️ Continuer la saisie</a>
         </div>
-
-    @elseif ($open && !$open->especesCloturees())
-        {{-- Caisse ouverte : fermeture en un écran --}}
-        <div class="pos-carte">
-            <div class="pos-etat">
-                <span class="pos-pastille ouvert">● Caisse ouverte</span> journée du {{ $d($open->journeeIso()) }}
-                <span class="hint">· depuis {{ $open->opened_at?->format('H:i') }}</span>
-            </div>
-            @if ($open->journeeIso() < $today)
-                <div class="settings-alert error" role="alert">La journée du {{ $d($open->journeeIso()) }} n'a pas été fermée : fermez la caisse pour continuer la saisie.</div>
-            @endif
-            <div class="pos-chiffres">
-                <div><span>Espèces en caisse (théorique)</span><strong>{{ fcfa($openSummary['theorique_esp']) }}</strong></div>
-                <div><span>Stock UV (théorique)</span><strong>{{ fcfa($openSummary['theorique_uv']) }}</strong></div>
-                <div><span>Opérations</span><strong>{{ $openSummary['ops_count'] }}</strong></div>
-            </div>
-
-            @if ($pendingCount > 0)
-                <div class="settings-alert error" role="alert">
-                    {{ $pendingCount }} opération(s) en attente de validation : validez-les ou annulez-les avant de fermer la caisse.
-                    <a class="btn btn-sm" href="{{ route('validation') }}">📋 Voir les opérations</a>
-                </div>
-            @else
-                <form method="post" action="{{ route('sessions.close', $open) }}" id="posFermer" class="pos-form" autocomplete="off">
-                    @csrf
-                    <input type="hidden" name="confirm" value="1">
-                    <input type="hidden" name="bloquer" value="1">
-                    <label for="posEspeces">Espèces comptées dans le tiroir (F)</label>
-                    <input id="posEspeces" name="solde_ferm_especes" type="text" inputmode="numeric" required placeholder="0"
-                           data-theo="{{ $openSummary['theorique_esp'] }}" value="{{ old('solde_ferm_especes') }}">
-                    <div id="posEcart" class="pos-ecart" aria-live="polite"></div>
-                    <div id="posNoteZone" hidden>
-                        <label for="posNote">Explication de l'écart (obligatoire)</label>
-                        <input id="posNote" name="note" type="text" maxlength="1000" placeholder="Ex. erreur de rendu monnaie" value="{{ old('note') }}">
-                    </div>
-                    <button type="submit" class="pos-gros-bouton rouge">🔒 Fermer la caisse</button>
-                    <p class="pos-note">La journée est figée et la suivante s'ouvre aussitôt avec ces soldes : les opérations faites ensuite, même depuis la maison, vont sur le lendemain.</p>
-                </form>
-            @endif
-        </div>
-
-    @elseif ($open && $open->journeeIso() < $today && !$todaySession)
-        @include('sessions.partials.pos-ouvrir', ['veilleOuverte' => $open])
-
-    @elseif ($open)
-        {{-- Ancienne fermeture en deux temps : espèces déjà comptées, il reste à bloquer la journée --}}
-        <div class="pos-carte">
-            <div class="pos-etat"><span class="pos-pastille ferme">● Espèces comptées</span> journée du {{ $d($open->journeeIso()) }} à {{ $open->closed_at?->format('H:i') }}</div>
-            <div class="pos-chiffres">
-                <div><span>Espèces comptées</span><strong>{{ fcfa($open->solde_ferm_especes) }}</strong></div>
-                <div><span>Stock UV (théorique)</span><strong>{{ fcfa($openSummary['theorique_uv']) }}</strong></div>
-            </div>
-            @if ($pendingCount > 0)
-                <div class="settings-alert error" role="alert">{{ $pendingCount }} opération(s) en attente : <a href="{{ route('validation') }}">validez-les ou annulez-les</a>, puis terminez la fermeture.</div>
-            @endif
-            <p class="pos-note">Terminez la fermeture : la journée est figée et la suivante s'ouvre aussitôt.</p>
-            @include('partials.bouton-bloquer', ['session' => $open])
-        </div>
-
-    @elseif ($todaySession)
-        <div class="pos-carte pos-fermee">
-            <div class="pos-etat"><span class="pos-pastille ferme">● Caisse fermée</span> journée du {{ $d($today) }}</div>
-            <p class="pos-note">La journée du {{ $d($today) }} est terminée. La caisse s'ouvrira demain.</p>
-            <a class="btn" href="{{ route('sessions.fiche', $todaySession) }}" target="_blank" rel="noopener">🖨️ Imprimer la fiche</a>
-        </div>
-
-    @else
-        @include('sessions.partials.pos-ouvrir', ['veilleOuverte' => null])
     @endif
 
     <p class="pos-liens no-print">
@@ -135,6 +147,17 @@
     .pos-gros-bouton:disabled { opacity:.6; cursor:progress; }
     .pos-note { margin:0; color:var(--text-muted); font-size:14px; }
     .pos-liens { text-align:center; margin:14px 0 0; font-size:14px; }
+    .pos-attente { border:2px solid #f0b429; border-radius:12px; background:#fff8e6; padding:12px; display:flex; flex-direction:column; gap:10px; }
+    .pos-attente-titre { display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; }
+    .pos-attente-titre strong { font-size:18px; }
+    .pos-attente-titre form { margin-left:auto; }
+    .pos-op { display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px 12px; align-items:center; background:#fff; border:1px solid var(--border, #e5e5e5); border-radius:10px; padding:10px 12px; }
+    .pos-op-txt .hint { display:block; }
+    .pos-op-montant { font-size:20px; }
+    .pos-op-actions { grid-column:1 / -1; display:flex; flex-wrap:wrap; gap:8px; }
+    .pos-op-actions .btn { min-height:44px; font-size:16px; padding:0 16px; }
+    .pos-inline { display:inline; margin:0; }
+    .btn-danger-soft { color:#c62828; border-color:#c62828; }
     .pos-carte .settings-alert { display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; }
 </style>
 

@@ -63,9 +63,9 @@ class AppServiceProvider extends ServiceProvider
             $tdp = Context::tdp($user);
             $open = $tdp ? app(CaisseService::class)->openSession($tdp->id) : null;
             $todaySession = $tdp ? app(CaisseService::class)->sessionForDay($tdp->id, CaisseService::today()) : null;
-            $pending = $open && $user->canManage()
-                ? Operation::where('session_caisse_id', $open->id)->where('statut', 'en_attente')->count()
-                : 0;
+            $pending = $open && $user->canManage() ? app(CaisseService::class)->nbEnAttente($tdp->id) : 0;
+            // Journée précédente encore ouverte : à clôturer (sans bloquer la saisie)
+            $aCloturer = $open && $user->canManage() ? app(CaisseService::class)->journeesACloturer($tdp->id, $open)->first() : null;
             // Table absente (migration pas encore lancée sur le serveur) : badge à 0 plutôt qu'une page en erreur
             try {
                 $demandesEnAttente = $tdp && $user->canManage()
@@ -97,7 +97,8 @@ class AppServiceProvider extends ServiceProvider
                 'ctxTdp' => $tdp,
                 'ctxJournee' => Context::journee($user),
                 'ctxOpen' => $open,
-                'ctxStale' => app(CaisseService::class)->isStale($open),
+                'ctxStale' => false,
+                'ctxACloturer' => $aCloturer,
                 'ctxTodaySession' => $todaySession,
                 'navTabs' => $tabs,
                 'roleTabs' => Caisse::tabsForRole($user->role),

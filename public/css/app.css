@@ -2768,3 +2768,8 @@ html.tdp-pos .cp-reduire { display: none; }
 html.tdp-pos .cp-menu-btn { display: inline-flex; align-items: center; justify-content: center; }
 /* Mode caisse (plein écran) : les trois onglets restent */
 html.mode-caisse .pos-onglets { margin-top: 0; }
+
+/* Journée précédente à clôturer (non bloquant) */
+.a-cloturer-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; margin: 0 0 12px; padding: 10px 14px;
+  border: 2px solid #f0b429; border-radius: 10px; background: #fff8e6; color: #5c4400; font-size: 15px; }
+.a-cloturer-bar a { padding: 8px 14px; border-radius: 8px; background: #b7791f; color: #fff; font-weight: 800; text-decoration: none; }

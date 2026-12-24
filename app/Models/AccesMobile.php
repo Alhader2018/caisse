@@ -137,7 +137,18 @@ class AccesMobile extends Model
     /** Définit le PIN (4 chiffres) et débloque l'accès. */
     public function definirPin(string $pin): void
     {
-        $this->forceFill(['pin_hash' => Hash::make($pin), 'pin_echecs' => 0, 'bloque_le' => null, 'session_hash' => null, 'session_expire_le' => null])->save();
+        $this->forceFill(['pin_hash' => self::hacherPin($pin), 'pin_echecs' => 0, 'bloque_le' => null, 'session_hash' => null, 'session_expire_le' => null])->save();
+    }
+
+    /**
+     * Coût bcrypt du PIN : un PIN de 4 chiffres est protégé par le blocage après 3 essais et par le jeton du téléphone,
+     * pas par la lenteur du hachage. Un coût faible rend la connexion rapide (≈ 20 ms au lieu de 0,3 à 1 s sur le serveur).
+     */
+    public const PIN_ROUNDS = 8;
+
+    private static function hacherPin(string $pin): string
+    {
+        return Hash::make($pin, ['rounds' => self::PIN_ROUNDS]);
     }
 
     public static function pinValide(string $pin): bool
@@ -163,6 +174,8 @@ class AccesMobile extends Model
         }
         $session = bin2hex(random_bytes(32));
         $this->forceFill([
+            // Ancien PIN haché avec le coût par défaut (lent) : refait au coût rapide
+            ...(Hash::needsRehash($this->pin_hash, ['rounds' => self::PIN_ROUNDS]) ? ['pin_hash' => self::hacherPin($pin)] : []),
             'pin_echecs' => 0,
             'session_hash' => hash('sha256', $session),
             'session_expire_le' => now()->addHours(self::SESSION_HEURES),

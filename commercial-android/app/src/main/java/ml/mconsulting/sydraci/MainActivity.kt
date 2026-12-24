@@ -253,6 +253,11 @@ class MainActivity : Activity() {
                 Unit
             }),
         ) { pin -> verifierPin(pin) }
+        // Connexion à la caisse ouverte dès l'écran du PIN (et vérification de version faite au passage)
+        if (!versionVerifiee) {
+            versionVerifiee = true
+            enFond({ Api.prechauffer(reglages) }) { rep -> versionDispo = MiseAJour.Version.depuis(rep.json) }
+        }
     }
 
     private fun verifierPin(pin: String) {

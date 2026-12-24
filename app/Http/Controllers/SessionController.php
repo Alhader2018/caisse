@@ -38,11 +38,16 @@ class SessionController extends Controller
             $prev = (clone $open)->forceFill(['solde_ferm_uv' => $openSummary['theorique_uv']]);
         }
 
-        // Tête de pont : écran « caisse » façon POS (ouvrir / fermer la caisse) ; l'historique reste accessible
+        // Tête de pont : écran « caisse » façon POS. Journées gérées par date : la plus ancienne journée ouverte
+        // est celle à clôturer (opérations non validées : valider, reporter au lendemain ou annuler).
         if ($user->isTdp() && $request->query('vue') !== 'historique') {
-            // Caisse fermée ce soir (journée bloquée) : la session ouverte est celle du lendemain
+            $aCloturer = $tdp ? $this->caisse->journeesACloturer($tdp->id, $open) : collect();
+            $cible = $aCloturer->first() ?? ($open && $open->journeeIso() <= $today ? $open : null);
+            $cibleSummary = $cible ? $this->caisse->summary($cible) : null;
+            $enAttente = $cible ? $cible->operations()->where('statut', 'en_attente')->orderBy('id')->get() : collect();
+            // Caisse fermée ce soir : la journée courante est celle du lendemain
             $veille = $open && $open->journeeIso() > $today && $open->previous_session_id ? SessionCaisse::find($open->previous_session_id) : null;
-            return view('sessions.caisse', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'pendingCount', 'pendingEspeces', 'veille'));
+            return view('sessions.caisse', compact('tdp', 'today', 'open', 'todaySession', 'prev', 'openSummary', 'veille', 'aCloturer', 'cible', 'cibleSummary', 'enAttente'));
         }
 
         $scope = $request->query('scope') === 'day' ? 'day' : 'all';
@@ -91,18 +96,11 @@ class SessionController extends Controller
             throw new CaisseException('Cochez la confirmation : la clôture des espèces est définitive pour la journée.');
         }
         $s = $this->caisse->closeSession($request->user(), $session, $esp, $request->input('note'));
-        $msg = "Espèces du {$s->journeeIso()} clôturées. Écart espèces : " . Caisse::formatF((int) $s->ecart_especes, true) . '.';
-        // Case « Bloquer aussi la journée » : la suite (même depuis la maison) part sur la journée suivante
-        if ($request->boolean('bloquer')) {
-            try {
-                $n = $this->caisse->bloquerJournee($request->user(), $s);
-                return redirect()->route('sessions')->with('success', $msg . ' ' . $this->messageBloquee($s->journeeIso(), $n->journeeIso()));
-            } catch (CaisseException $e) {
-                return redirect()->route('sessions')->with('error', $msg . ' Journée non bloquée : ' . $e->getMessage());
-            }
-        }
-        return redirect()->route('sessions')->with('success', $msg
-            . ' Les opérations sans espèces (crédit, retour en dette, annulation UV, banque) restent possibles jusqu\'à l\'ouverture de la journée suivante.');
+        $f = fn ($d) => \Illuminate\Support\Carbon::parse($d)->format('d/m/Y');
+        $suivante = SessionCaisse::where('tete_de_pont_id', $s->tete_de_pont_id)->whereDate('journee', '>', $s->journeeIso())->orderBy('journee')->first();
+        return redirect()->route('sessions')->with('success', "Journée du {$f($s->journeeIso())} clôturée. Écart espèces : "
+            . Caisse::formatF((int) $s->ecart_especes, true) . '.'
+            . ($suivante ? " Les opérations suivantes sont enregistrées sur la journée du {$f($suivante->journeeIso())}." : ''));
     }
 
     /** Tête de pont : bloquer la journée (espèces déjà clôturées) ; la saisie continue sur la journée suivante. */
@@ -112,6 +110,20 @@ class SessionController extends Controller
         $n = $this->caisse->bloquerJournee($request->user(), $session);
         $retour = $request->input('retour') === 'saisie' ? 'saisie' : 'sessions';
         return redirect()->route($retour)->with('success', $this->messageBloquee($journee, $n->journeeIso()));
+    }
+
+    /** Opération non validée reportée sur la journée suivante (avant la clôture). */
+    public function reporter(Request $request, \App\Models\Operation $operation)
+    {
+        $op = $this->caisse->reporterOperation($request->user(), $operation);
+        return back()->with('success', 'Opération reportée au ' . \Illuminate\Support\Carbon::parse($op->journeeIso())->format('d/m/Y') . '.');
+    }
+
+    /** Toutes les opérations non validées d'une journée reportées sur la suivante. */
+    public function reporterTout(Request $request, SessionCaisse $session)
+    {
+        $n = $this->caisse->reporterTout($request->user(), $session);
+        return back()->with('success', "{$n} opération(s) reportée(s) sur la journée suivante.");
     }
 
     private function messageBloquee(string $journee, string $suivante): string
