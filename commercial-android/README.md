@@ -58,6 +58,15 @@ Si la puce échoue, l'écran *Envoyée* affiche **Renvoyer le SMS** (numéro et 
 sans nouvelles après 90 s, la caisse note l'échec. L'autorisation SMS est redemandée à chaque accueil tant qu'elle
 manque. Les demandes d'une ancienne version arrivent sans SMS. Le code d'activation passe toujours par Orange.
 
+## Connexion rapide et soldes du jour (version 1.7)
+
+- **Code PIN plus rapide** : la caisse hache le PIN à un coût bcrypt réduit (`AccesMobile::PIN_ROUNDS`, quelques ms
+  au lieu de 0,3 à 1 s ; un ancien PIN est re-haché à la première connexion réussie). L'application garde la
+  connexion HTTPS ouverte entre deux appels et l'ouvre pendant que le commercial tape son code (appel `/version`).
+- **Mes soldes du jour** en haut de l'accueil : envois UV, retours et versements (demandes non rejetées, nombre et
+  demandes en attente). Ils arrivent dans la réponse de `/connexion` (`soldes`), donc sans appel supplémentaire,
+  puis sont rafraîchis à chaque retour à l'accueil (`GET /demandes`).
+
 ## Répertoire du commercial
 
 La permission « Contacts » (`READ_CONTACTS`) n'est demandée **que** lorsque le commercial touche « Contacts »

@@ -65,9 +65,6 @@ object Api {
     /** Dernière version publiée dans la caisse (sans session). */
     fun version(r: Reglages): Reponse = appel(r, "GET", "/version", null, null)
 
-    /** Ouvre la connexion à la caisse pendant que le commercial tape son PIN : la vérification part aussitôt. */
-    fun prechauffer(r: Reglages): Reponse = version(r)
-
     /** Applique le profil renvoyé par /connexion ou /moi (nom, tête de pont, portefeuille à jour). */
     fun appliquerProfil(r: Reglages, json: JSONObject) {
         json.optJSONObject("commercial")?.let { c ->
@@ -77,6 +74,7 @@ object Api {
         json.optJSONObject("tete_de_pont")?.optString("nom")?.takeIf { it.isNotBlank() && it != "null" }?.let { r.teteDePont = it }
         json.optJSONArray("portefeuille")?.let { r.portefeuilleJson = it.toString() }
         if (json.has("petit_montant_max")) r.petitMontantMax = json.optLong("petit_montant_max", 25_000L)
+        json.optJSONObject("soldes")?.let { r.soldesJson = it.toString() }
         r.smsPuce = json.optBoolean("sms_puce", false)
         r.smsOrange = json.optBoolean("sms_orange", true)
     }
@@ -117,8 +115,8 @@ object Api {
             cnx?.disconnect()
             Reponse(0, null, "Erreur de communication (" + e.javaClass.simpleName + ").")
         }
-        // Pas de disconnect() après une réponse lue en entier : la connexion HTTPS reste ouverte et sert à l'appel
-        // suivant (pas de nouvelle poignée de main TLS, plusieurs secondes de gagnées sur le réseau mobile).
+        // Appel réussi : pas de disconnect(). La réponse est lue en entier et son flux fermé, Android garde donc la
+        // connexion HTTPS ouverte pour l'appel suivant (pas de nouvelle négociation TLS à chaque requête).
     }
 }
 

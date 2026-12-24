@@ -22,7 +22,7 @@ android {
         minSdk = 23
         targetSdk = 34
         versionCode = 11
-        versionName = "1.6.2"
+        versionName = "1.7.0"
     }
 
     // BuildConfig.VERSION_CODE / VERSION_NAME : comparés à la version publiée dans la caisse (menu « Mise à jour »)
