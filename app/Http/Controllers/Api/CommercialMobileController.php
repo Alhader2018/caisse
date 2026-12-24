@@ -24,7 +24,8 @@ use Illuminate\Support\Facades\Validator;
  *
  *  POST /api/commercial/activation            {telephone}                     → envoie un code à 6 chiffres par SMS à ce numéro
  *  POST /api/commercial/activation/confirmer  {telephone, code, pin, appareil?} → {jeton, session, commercial, …} (PIN choisi)
- *  POST /api/commercial/connexion   Bearer <jeton du téléphone>, {pin}  → {session, commercial, tete_de_pont, portefeuille}
+ *  POST /api/commercial/connexion   Bearer <jeton du téléphone>, {pin}  → {session, commercial, tete_de_pont, portefeuille, soldes}
+ *                                   soldes = totaux du jour par type : {date, achat|retrait|versement: {nombre, montant, valide, en_attente}}
  *  GET  /api/commercial/moi         Bearer <session>                     → même profil (portefeuille à jour)
  *  POST /api/commercial/demandes    Bearer <session>, {type, pdv_numero, montant, nom_contact?, client_id, cree_le?, petit_montant_confirme?, sms_puce?}
  *                                   sms_puce = l'application peut envoyer le SMS par la puce du commercial ; si la tête de pont
@@ -165,7 +166,36 @@ class CommercialMobileController extends Controller
         }
         $liste = Demande::where('commercial_id', $acces->commercial_id)->where('journee', $date)
             ->orderByDesc('heure')->orderByDesc('id')->get();
-        return response()->json(['ok' => true, 'date' => $date, 'demandes' => $liste->map->pourApi()->values()]);
+        return response()->json(['ok' => true, 'date' => $date, 'demandes' => $liste->map->pourApi()->values(), 'soldes' => $this->soldes($acces, $date)]);
+    }
+
+    /**
+     * Soldes du commercial pour une journée, par type (envoi UV, retour, versement) : affichés à l'accueil de
+     * l'application dès le code PIN. Demandes rejetées exclues ; « valide » = part déjà validée par la tête de pont.
+     */
+    private function soldes(AccesMobile $acces, string $date): array
+    {
+        $soldes = ['date' => $date];
+        foreach (array_keys(Demande::TYPES) as $type) {
+            $soldes[$type] = ['nombre' => 0, 'montant' => 0, 'valide' => 0, 'en_attente' => 0];
+        }
+        $lignes = Demande::query()->toBase()
+            ->where('commercial_id', $acces->commercial_id)->where('journee', $date)->where('statut', '!=', 'rejetee')
+            ->selectRaw('type, statut, COUNT(*) AS nombre, SUM(montant) AS montant')
+            ->groupBy('type', 'statut')->get();
+        foreach ($lignes as $l) {
+            if (!isset($soldes[$l->type])) {
+                continue;
+            }
+            $soldes[$l->type]['nombre'] += (int) $l->nombre;
+            $soldes[$l->type]['montant'] += (int) $l->montant;
+            if ($l->statut === 'validee') {
+                $soldes[$l->type]['valide'] += (int) $l->montant;
+            } elseif ($l->statut === 'en_attente') {
+                $soldes[$l->type]['en_attente'] += (int) $l->nombre;
+            }
+        }
+        return $soldes;
     }
 
     /**
@@ -423,6 +453,8 @@ class CommercialMobileController extends Controller
             'tete_de_pont' => ['nom' => $acces->teteDePont?->nom, 'numero' => $acces->teteDePont?->numero],
             'portefeuille' => $portefeuille,
             'petit_montant_max' => Caisse::PETIT_MONTANT_MAX,
+            // Soldes du jour (envoi UV, retour, versement) : l'accueil les affiche sans deuxième appel
+            'soldes' => $this->soldes($acces, CaisseService::today()),
             // La tête de pont veut que le SMS des demandes parte de la puce du commercial (l'application demande l'autorisation)
             'sms_puce' => $acces->teteDePont
                 && DemandeSmsService::actifPour($acces->teteDePont) && DemandeSmsService::pucePour($acces->teteDePont),

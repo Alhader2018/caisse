@@ -21,6 +21,13 @@ class AccesMobile extends Model
     public const CODE_MINUTES = 10;
     public const CODE_ECHECS_MAX = 3;
 
+    /**
+     * Coût bcrypt du code PIN. Volontairement bas : un PIN à 4 chiffres n'a que 10 000 valeurs, un coût élevé ne le
+     * protège pas (ce qui le protège : le jeton du téléphone et le blocage après 3 codes faux) mais ralentit
+     * chaque ouverture de l'application (≈ 0,3 s à 1 s par vérification au coût 12, quelques ms au coût 6).
+     */
+    public const PIN_ROUNDS = 6;
+
     protected $table = 'acces_mobiles';
 
     protected $fillable = ['commercial_id', 'tete_de_pont_id', 'telephone', 'appareil', 'actif'];
@@ -137,7 +144,7 @@ class AccesMobile extends Model
     /** Définit le PIN (4 chiffres) et débloque l'accès. */
     public function definirPin(string $pin): void
     {
-        $this->forceFill(['pin_hash' => Hash::make($pin), 'pin_echecs' => 0, 'bloque_le' => null, 'session_hash' => null, 'session_expire_le' => null])->save();
+        $this->forceFill(['pin_hash' => Hash::make($pin, ['rounds' => self::PIN_ROUNDS]), 'pin_echecs' => 0, 'bloque_le' => null, 'session_hash' => null, 'session_expire_le' => null])->save();
     }
 
     public static function pinValide(string $pin): bool
@@ -162,6 +169,10 @@ class AccesMobile extends Model
             return null;
         }
         $session = bin2hex(random_bytes(32));
+        // PIN enregistré avant la baisse du coût : re-haché une fois, les ouvertures suivantes sont rapides
+        if (Hash::needsRehash($this->pin_hash, ['rounds' => self::PIN_ROUNDS])) {
+            $this->forceFill(['pin_hash' => Hash::make($pin, ['rounds' => self::PIN_ROUNDS])]);
+        }
         $this->forceFill([
             'pin_echecs' => 0,
             'session_hash' => hash('sha256', $session),

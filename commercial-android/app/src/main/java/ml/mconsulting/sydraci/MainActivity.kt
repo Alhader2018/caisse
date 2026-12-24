@@ -253,6 +253,21 @@ class MainActivity : Activity() {
                 Unit
             }),
         ) { pin -> verifierPin(pin) }
+        prechaufferConnexion()
+    }
+
+    /**
+     * Pendant que le commercial tape son code PIN, un premier appel léger (version publiée, sans session) ouvre la
+     * connexion HTTPS avec la caisse : la vérification du PIN part ensuite sans attendre DNS ni négociation TLS.
+     * Le résultat sert aussi au bandeau « Nouvelle version » de l'accueil.
+     */
+    private fun prechaufferConnexion() {
+        if (versionVerifiee) return
+        versionVerifiee = true
+        enFond({ Api.version(reglages) }) { rep ->
+            if (rep.reseau) versionVerifiee = false   // pas de réseau : l'accueil réessaiera
+            else versionDispo = MiseAJour.Version.depuis(rep.json)
+        }
     }
 
     private fun verifierPin(pin: String) {
@@ -437,6 +452,11 @@ class MainActivity : Activity() {
             })
         }
 
+        // Soldes du jour : ceux reçus avec le code PIN s'affichent tout de suite, puis sont rafraîchis plus bas
+        val (vueSoldes, remplirSoldes) = carteSoldes()
+        contenu.addView(vueSoldes)
+        remplirSoldes(try { JSONObject(reglages.soldesJson) } catch (e: Exception) { null })
+
         contenu.addView(grosBouton("ENVOI UV", Icone.Sorte.HAUT, ORANGE, 0) { afficherFormulaire("achat") })
         contenu.addView(grosBouton("RETOUR", Icone.Sorte.BAS, MARINE, 14) { afficherFormulaire("retrait") })
         contenu.addView(grosBouton("VERSEMENT", Icone.Sorte.BILLET, VERT, 14) { afficherFormulaire("versement") })
@@ -471,13 +491,60 @@ class MainActivity : Activity() {
             }
         }
 
-        // Nombre de demandes du jour (caisse + file d'attente du téléphone)
+        // Nombre de demandes du jour (caisse + file d'attente du téléphone) et soldes à jour
         enFond({ Api.demandes(reglages, Numeros.aujourdhui()) }) { rep ->
             val liste = rep.json?.optJSONArray("demandes")
+            val soldes = rep.json?.optJSONObject("soldes")
+            if (rep.ok && soldes != null) reglages.soldesJson = soldes.toString()
             if (ecran == Ecran.ACCUEIL && rep.ok && liste != null) {
                 mesDemandes.text = "Mes demandes du jour (" + (liste.length() + FileDemandes.taille(this)) + ")"
+                if (soldes != null) remplirSoldes(soldes)
             }
         }
+    }
+
+    /**
+     * Carte « Mes soldes du jour » de l'accueil : envois UV, retours et versements (demandes non rejetées).
+     * Rend la carte et la fonction qui la remplit ; des soldes absents ou d'un autre jour affichent « — ».
+     */
+    private fun carteSoldes(): Pair<View, (JSONObject?) -> Unit> {
+        val types = listOf(Triple("achat", "Envois UV", ORANGE_FONCE), Triple("retrait", "Retours", MARINE), Triple("versement", "Versements", VERT))
+        val libelles = HashMap<String, TextView>()
+        val montants = HashMap<String, TextView>()
+        val carte = Charte.carte(this).apply {
+            (layoutParams as LinearLayout.LayoutParams).apply { topMargin = 0; bottomMargin = dp(16) }
+            addView(Charte.texte(this@MainActivity, "MES SOLDES DU JOUR", 12.5f, GRIS, true).apply { setPadding(0, 0, 0, dp(4)) })
+            types.forEach { (cle, libelle, couleur) ->
+                addView(LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(0, dp(4), 0, dp(4))
+                    addView(Charte.texte(this@MainActivity, libelle, 14.5f, GRIS).apply {
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                        libelles[cle] = this
+                    })
+                    addView(Charte.texte(this@MainActivity, "—", 18f, couleur, true).apply {
+                        gravity = Gravity.END
+                        montants[cle] = this
+                    })
+                })
+            }
+        }
+        val remplir: (JSONObject?) -> Unit = { json ->
+            val duJour = json != null && json.optString("date") == Numeros.aujourdhui()
+            types.forEach { (cle, libelle, _) ->
+                val t = if (duJour) json?.optJSONObject(cle) else null
+                val nombre = t?.optInt("nombre") ?: 0
+                val enAttente = t?.optInt("en_attente") ?: 0
+                libelles[cle]?.text = when {
+                    t == null || nombre == 0 -> libelle
+                    enAttente > 0 -> "$libelle ($nombre, dont $enAttente en attente)"
+                    else -> "$libelle ($nombre)"
+                }
+                montants[cle]?.text = if (t == null) "—" else Numeros.montant(t.optLong("montant"))
+            }
+        }
+        return carte to remplir
     }
 
     private fun grosBouton(titre: String, fleche: Icone.Sorte, couleur: Int, margeHaut: Int, action: () -> Unit): View =

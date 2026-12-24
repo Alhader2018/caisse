@@ -74,6 +74,7 @@ object Api {
         json.optJSONObject("tete_de_pont")?.optString("nom")?.takeIf { it.isNotBlank() && it != "null" }?.let { r.teteDePont = it }
         json.optJSONArray("portefeuille")?.let { r.portefeuilleJson = it.toString() }
         if (json.has("petit_montant_max")) r.petitMontantMax = json.optLong("petit_montant_max", 25_000L)
+        json.optJSONObject("soldes")?.let { r.soldesJson = it.toString() }
         r.smsPuce = json.optBoolean("sms_puce", false)
         r.smsOrange = json.optBoolean("sms_orange", true)
     }
@@ -108,12 +109,14 @@ object Api {
                 Reponse(statut, json, null)
             }
         } catch (e: IOException) {
+            cnx?.disconnect()
             Reponse(0, null, "Pas de connexion à la caisse : vérifiez internet. La demande partira dès le retour du réseau.")
         } catch (e: Exception) {
-            Reponse(0, null, "Erreur de communication (" + e.javaClass.simpleName + ").")
-        } finally {
             cnx?.disconnect()
+            Reponse(0, null, "Erreur de communication (" + e.javaClass.simpleName + ").")
         }
+        // Appel réussi : pas de disconnect(). La réponse est lue en entier et son flux fermé, Android garde donc la
+        // connexion HTTPS ouverte pour l'appel suivant (pas de nouvelle négociation TLS à chaque requête).
     }
 }
 

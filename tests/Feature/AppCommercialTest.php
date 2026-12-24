@@ -773,4 +773,52 @@ class AppCommercialTest extends TestCase
         $this->getJson('/api/commercial/reporting?du=2026-02-30', $auth)->assertStatus(422);
         $this->getJson('/api/commercial/reporting')->assertStatus(401);
     }
+
+    public function test_soldes_du_jour_par_type_des_la_connexion(): void
+    {
+        [, $jeton, $pin] = $this->donnerAcces($this->badji);
+        $r = $this->connexion($jeton, $pin)->assertOk();
+        $vide = ['nombre' => 0, 'montant' => 0, 'valide' => 0, 'en_attente' => 0];
+        $this->assertSame(['date' => '2026-12-09', 'achat' => $vide, 'retrait' => $vide, 'versement' => $vide], $r->json('soldes'));
+
+        $s = $r->json('session');
+        $this->demande($s, ['client_id' => 's1'])->assertCreated();                                                    // retour 1 500 000
+        $this->demande($s, ['client_id' => 's2', 'montant' => 300000])->assertCreated();                               // retour rejeté
+        $this->demande($s, ['client_id' => 's3', 'type' => 'achat', 'montant' => 400000])->assertCreated();
+        $this->demande($s, ['client_id' => 's4', 'type' => 'achat', 'montant' => 600000])->assertCreated();            // achat validé
+        $this->demande($s, ['client_id' => 's5', 'type' => 'versement', 'montant' => 250000, 'pdv_numero' => ''])->assertCreated();
+        Demande::where('client_id', 's2')->update(['statut' => 'rejetee']);
+        Demande::where('client_id', 's4')->update(['statut' => 'validee']);
+        // Demande d'un autre jour et d'un autre commercial : hors des soldes
+        Demande::where('client_id', 's1')->first()->replicate()->fill(['client_id' => 's6', 'journee' => '2026-12-08', 'reference' => 'R0812-0001'])->save();
+        $autre = $this->ouvrirSession($this->djibo);
+        $this->demande($autre, ['client_id' => 's7', 'pdv_numero' => '90966439', 'montant' => 900000])->assertCreated();
+
+        $attendu = [
+            'date' => '2026-12-09',
+            'achat' => ['nombre' => 2, 'montant' => 1000000, 'valide' => 600000, 'en_attente' => 1],
+            'retrait' => ['nombre' => 1, 'montant' => 1500000, 'valide' => 0, 'en_attente' => 1],
+            'versement' => ['nombre' => 1, 'montant' => 250000, 'valide' => 0, 'en_attente' => 1],
+        ];
+        $auth = ['Authorization' => 'Bearer ' . $s];
+        $this->assertSame($attendu, $this->getJson('/api/commercial/moi', $auth)->assertOk()->json('soldes'));
+        $this->assertSame($attendu, $this->getJson('/api/commercial/demandes', $auth)->assertOk()->json('soldes'));
+        $this->assertSame(1500000, $this->getJson('/api/commercial/demandes?date=2026-12-08', $auth)->assertOk()->json('soldes.retrait.montant'));
+        // Nouvelle ouverture par le code PIN (l'ancienne session est remplacée) : mêmes soldes, sans autre appel
+        $this->assertSame($attendu, $this->connexion($jeton, $pin)->assertOk()->json('soldes'));
+    }
+
+    public function test_pin_hache_a_cout_reduit_et_ancien_pin_rehache_a_la_connexion(): void
+    {
+        [$acces, $jeton, $pin] = $this->donnerAcces($this->badji);
+        $this->assertSame(AccesMobile::PIN_ROUNDS, password_get_info($acces->pin_hash)['options']['cost']);
+
+        // PIN enregistré par une ancienne version de la caisse (coût élevé) : accepté, puis re-haché au coût réduit
+        $acces->forceFill(['pin_hash' => password_hash($pin, PASSWORD_BCRYPT, ['cost' => 10])])->save();
+        $this->connexion($jeton, '9999')->assertStatus(422);
+        $this->assertSame(10, password_get_info($acces->fresh()->pin_hash)['options']['cost']);
+        $this->connexion($jeton, $pin)->assertOk();
+        $this->assertSame(AccesMobile::PIN_ROUNDS, password_get_info($acces->fresh()->pin_hash)['options']['cost']);
+        $this->connexion($jeton, $pin)->assertOk();
+    }
 }

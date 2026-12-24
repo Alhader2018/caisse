@@ -55,6 +55,14 @@ class Reglages(context: Context) {
         get() = prefs.getString("portefeuille", "[]") ?: "[]"
         set(v) = prefs.edit().putString("portefeuille", v).apply()
 
+    /**
+     * Soldes du jour reçus de la caisse (avec le code PIN, puis à chaque accueil) :
+     * {"date":"AAAA-MM-JJ","achat":{"nombre":2,"montant":3000000,"valide":…,"en_attente":1},"retrait":{…},"versement":{…}}.
+     */
+    var soldesJson: String
+        get() = prefs.getString("soldes", "") ?: ""
+        set(v) = prefs.edit().putString("soldes", v).apply()
+
     var derniereErreur: String
         get() = prefs.getString("derniere_erreur", "") ?: ""
         set(v) = prefs.edit().putString("derniere_erreur", v).apply()
@@ -89,7 +97,7 @@ class Reglages(context: Context) {
 
     /** Activation à refaire (réinitialisation par la tête de pont, accès retiré) : on oublie le jeton et la session. */
     fun desactiver() {
-        prefs.edit().remove("jeton").remove("session").remove("session_expire").apply()
+        prefs.edit().remove("jeton").remove("session").remove("session_expire").remove("soldes").apply()
     }
 
     val sessionValide: Boolean get() = session.isNotEmpty() && System.currentTimeMillis() < sessionExpire

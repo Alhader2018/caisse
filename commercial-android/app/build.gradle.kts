@@ -21,8 +21,8 @@ android {
         applicationId = "ml.mconsulting.sydraci"
         minSdk = 23
         targetSdk = 34
-        versionCode = 10
-        versionName = "1.6.1"
+        versionCode = 11
+        versionName = "1.7.0"
     }
 
     // BuildConfig.VERSION_CODE / VERSION_NAME : comparés à la version publiée dans la caisse (menu « Mise à jour »)
