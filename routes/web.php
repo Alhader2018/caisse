@@ -41,6 +41,8 @@ Route::get('/logo', [SocieteController::class, 'logo'])->name('societe.logo');
 
 // Application SYDRACI des commerciaux : lien public à envoyer par WhatsApp (l'APK seul ne donne aucun accès :
 // il faut encore le fichier de configuration et le code PIN remis par la tête de pont)
+// Application des commerciaux en version web, installable sur iPhone (Safari › Partager › « Sur l'écran d'accueil »)
+Route::get('/app-ci', fn () => response()->view('app-ci', ['version' => (string) @filemtime(public_path('pwa/app.js'))])->header('Cache-Control', 'no-cache, must-revalidate'))->name('app-ci');
 Route::get('/app-sydraci', [AppCommerciauxController::class, 'telecharger'])->middleware('throttle:30,1')->name('app-sydraci');
 
 Route::middleware('guest')->group(function () {
