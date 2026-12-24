@@ -169,6 +169,96 @@ class AppCommerciauxController extends Controller
         return redirect()->route('admin.app-commerciaux')->with('success', $this->consigne($c->nom, $data['telephone'], 'a l\'accès.'));
     }
 
+    /**
+     * Import d'une liste (collée depuis Excel ou lue d'un fichier) : une ligne par commercial,
+     * « nom ; numéro CI ; numéro privé » dans n'importe quel ordre de colonnes (séparateur tabulation, ; ou ,).
+     * Un seul numéro : c'est le numéro CI, et aussi celui de connexion si le commercial n'a pas déjà un numéro privé.
+     * Commercial inconnu : créé (le nom est alors obligatoire). Accès déjà donné avec le même numéro : laissé tel quel
+     * (réimporter la même liste ne demande pas de nouvelle activation).
+     */
+    public function importer(Request $request): RedirectResponse
+    {
+        $tdp = $this->tdp($request);
+        abort_unless($tdp, 404, 'Aucune tête de pont sélectionnée.');
+        $texte = (string) $request->validate(['lignes' => ['required', 'string', 'max:200000']], ['lignes.*' => 'Collez la liste des commerciaux (ou choisissez un fichier).'])['lignes'];
+
+        $bilan = ['crees' => 0, 'acces' => 0, 'deja' => 0];
+        $erreurs = [];
+        $vus = [];
+        foreach (preg_split('/\R/u', $texte) as $i => $ligne) {
+            $ligne = trim($ligne);
+            if ($ligne === '') {
+                continue;
+            }
+            $cellules = array_values(array_filter(array_map('trim', preg_split('/\t|;|,(?!\d{3}\b)|\s{3,}/u', $ligne)), fn ($v) => $v !== ''));
+            $numeros = [];
+            $noms = [];
+            foreach ($cellules as $cel) {
+                $n = CommercialMobileController::numero8($cel);
+                if (preg_match('/^[5-9]\d{7}$/', $n) && !preg_match('/\p{L}{2,}/u', $cel)) {
+                    $numeros[] = $n;
+                } elseif (preg_match('/\p{L}/u', $cel)) {
+                    $noms[] = $cel;
+                }
+            }
+            $no = 'Ligne ' . ($i + 1);
+            if (!$numeros) {
+                if ($i > 0 || !$noms) {
+                    $erreurs[] = "{$no} : aucun numéro valide (8 chiffres commençant par 5 à 9).";
+                }
+                continue; // première ligne sans numéro : en-tête
+            }
+            $ci = $numeros[0];
+            $nom = mb_substr(trim(implode(' ', $noms)), 0, 160);
+            if (isset($vus[$ci])) {
+                $erreurs[] = "{$no} : numéro CI {$ci} déjà présent ligne {$vus[$ci]}.";
+                continue;
+            }
+            $vus[$ci] = $i + 1;
+
+            $c = Commercial::where('numero', $ci)->first();
+            $prive = $numeros[1] ?? ($c?->numeroPrive() ?: $ci);
+            if (!$c && $nom === '') {
+                $erreurs[] = "{$no} : {$ci} n'est pas un commercial enregistré, indiquez son nom.";
+                continue;
+            }
+            if ($autre = Commercial::avecNumeroPrive($prive, $c?->id)) {
+                $erreurs[] = "{$no} : le numéro privé {$prive} est déjà celui de {$autre->nom}.";
+                continue;
+            }
+            $existant = $c ? AccesMobile::with('teteDePont')->where('commercial_id', $c->id)->first() : null;
+            if ($existant && $existant->tete_de_pont_id !== $tdp->id) {
+                $erreurs[] = "{$no} : {$c->nom} a déjà l'accès pour la tête de pont « {$existant->teteDePont?->nom} ».";
+                continue;
+            }
+            if ($existant && $existant->actif && $c->numeroPrive() === $prive) {
+                $bilan['deja']++;
+                continue;
+            }
+            if (!$c) {
+                $c = Commercial::create(['nom' => $nom, 'numero' => $ci, 'telephone' => $prive, 'actif' => true]);
+                $bilan['crees']++;
+                AuditLog::record($request->user(), 'commercial.save', 'commercial', $c->id, "Commercial {$c->nom} ajouté par import (CI {$ci}, privé {$prive})", [], $tdp->id);
+            } else {
+                $c->fill(['telephone' => $prive, 'actif' => true])->save(); // l'accès suit (Commercial::booted)
+            }
+            $acces = $existant ?? AccesMobile::create(['commercial_id' => $c->id, 'tete_de_pont_id' => $tdp->id, 'telephone' => $prive, 'actif' => true]);
+            $acces->forceFill(['actif' => true])->save();
+            $bilan['acces']++;
+            AuditLog::record($request->user(), 'mobile.acces', 'acces_mobile', $acces->id, "Accès à l'application mobile donné à {$c->nom} par import (numéro privé {$prive}, {$tdp->label()})", [], $tdp->id);
+        }
+
+        $msg = "Import : {$bilan['acces']} commercial(aux) ont maintenant l'accès"
+            . ($bilan['crees'] ? " (dont {$bilan['crees']} nouveau(x))" : '')
+            . ($bilan['deja'] ? ", {$bilan['deja']} l'avai(en)t déjà" : '') . '.'
+            . ($bilan['acces'] ? " Chacun installe l'application, tape son numéro privé, reçoit un code par SMS et choisit son code PIN." : '');
+        $r = redirect()->route('admin.app-commerciaux');
+        if ($erreurs) {
+            $r->with('importErreurs', array_slice($erreurs, 0, 50))->withInput();
+        }
+        return $bilan['acces'] || $bilan['deja'] ? $r->with('success', $msg) : $r->with('error', 'Aucun commercial importé : corrigez les lignes ci-dessous.');
+    }
+
     private function valider(Request $request): array
     {
         $request->merge([
