@@ -38,7 +38,17 @@
                     <button type="button" class="btn btn-sm" onclick="var c=document.getElementById('amLienApk');c.select();navigator.clipboard&&navigator.clipboard.writeText(c.value);this.textContent='Copié ✓'">Copier</button>
                 </span>
             </div>
-        @else
+        @endif
+        <div class="am-apk">
+            <strong>📱 iPhone</strong>
+            <span class="am-lien">Lien à ouvrir dans Safari sur l'iPhone :
+                <input type="text" readonly value="{{ route('app-ci') }}" id="amLienIos" onclick="this.select()">
+                <button type="button" class="btn btn-sm" onclick="var c=document.getElementById('amLienIos');c.select();navigator.clipboard&&navigator.clipboard.writeText(c.value);this.textContent='Copié ✓'">Copier</button>
+            </span>
+            <span class="hint" style="margin:0;flex-basis:100%">Dans Safari : <strong>Partager</strong> › <strong>« Sur l'écran d'accueil »</strong>, puis ouvrir <strong>SYDRACI</strong> depuis l'icône et l'activer avec le numéro privé, comme sur Android.
+                Le SMS à la tête de pont part par la caisse ; si vous n'acceptez que la puce du commercial, le message s'ouvre tout prêt et le commercial touche Envoyer.</span>
+        </div>
+        @if (!$apkUrl)
             <p class="hint">Fichier APK absent du serveur (<code>public/{{ \App\Http\Controllers\Admin\AppCommerciauxController::APK }}</code>).</p>
         @endif
         <div class="am-bloc" style="margin-top:14px">

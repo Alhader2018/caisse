@@ -182,6 +182,15 @@ class AppCommercialTest extends TestCase
         $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertOk()->assertSee('Importer une liste de commerciaux');
     }
 
+    public function test_version_web_installable_pour_iphone(): void
+    {
+        $this->get('/app-ci')->assertOk()->assertSee('apple-mobile-web-app-capable', false)->assertSee('pwa/app.js', false)->assertSee(url('/api/commercial'), false);
+        $this->assertFileExists(public_path('pwa/manifest.json'));
+        $this->assertSame('/app-ci', json_decode(file_get_contents(public_path('pwa/manifest.json')), true)['start_url']);
+        $this->assertFileExists(public_path('app-ci-sw.js'));
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertSee(route('app-ci'));
+    }
+
     public function test_activation_par_sms_puis_pin_choisi_par_le_commercial(): void
     {
         $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '+223 91 96 84 66'])->assertRedirect();
