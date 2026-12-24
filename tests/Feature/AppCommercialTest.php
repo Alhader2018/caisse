@@ -148,6 +148,40 @@ class AppCommercialTest extends TestCase
         $this->connexion('jeton-inconnu', $pin)->assertStatus(401);
     }
 
+    public function test_import_d_une_liste_de_commerciaux_donne_l_acces(): void
+    {
+        $lignes = "Nom\tNuméro CI\tNuméro privé\n"
+            . "Badji\t91 96 84 66\n"                       // connu : garde son numéro privé
+            . "Djibo;91969920;76123456\n"                  // connu : numéro privé donné
+            . "Moussa Traoré;+223 90 11 22 33;65 44 33 22\n" // nouveau : créé
+            . "92001122\n"                                 // inconnu sans nom
+            . "Awa;76123456\n"                             // numéro CI nouveau, mais privé = celui de Djibo
+            . "texte sans numéro\n";
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.importer'), ['lignes' => $lignes])
+            ->assertRedirect(route('admin.app-commerciaux'))->assertSessionHas('success')
+            ->assertSessionHas('importErreurs', fn ($e) => count($e) === 3);
+
+        $this->assertSame(3, AccesMobile::where('tete_de_pont_id', $this->t1->id)->count());
+        $moussa = Commercial::where('numero', '90112233')->firstOrFail();
+        $this->assertSame('Moussa Traoré', $moussa->nom);
+        $this->assertSame('65443322', AccesMobile::where('commercial_id', $moussa->id)->value('telephone'));
+        $this->assertSame('76123456', AccesMobile::where('commercial_id', $this->djibo->id)->value('telephone'));
+        $this->assertSame('91968466', AccesMobile::where('commercial_id', $this->badji->id)->value('telephone'));
+        $this->assertNull(Commercial::where('numero', '92001122')->first());
+
+        // Réimporter : rien ne change (pas de nouvelle activation)
+        [$acces, $jeton, $pin] = [AccesMobile::where('commercial_id', $this->badji->id)->first(), null, null];
+        $acces->forceFill(['jeton_hash' => hash('sha256', 'x')])->save();
+        $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.importer'), ['lignes' => "Badji;91968466\nDjibo;91969920;76123456"])
+            ->assertSessionHas('success', fn ($m) => str_contains($m, '2 l'));
+        $this->assertSame(hash('sha256', 'x'), $acces->fresh()->jeton_hash);
+
+        // Accès déjà donné par une autre tête de pont : refusé
+        $this->actingAs($this->tdp2)->post(route('admin.app-commerciaux.importer'), ['lignes' => "Badji;91968466"])
+            ->assertSessionHas('error')->assertSessionHas('importErreurs');
+        $this->actingAs($this->tdp)->get(route('admin.app-commerciaux'))->assertOk()->assertSee('Importer une liste de commerciaux');
+    }
+
     public function test_activation_par_sms_puis_pin_choisi_par_le_commercial(): void
     {
         $this->actingAs($this->tdp)->post(route('admin.app-commerciaux.store'), ['commercial_id' => $this->badji->id, 'telephone' => '+223 91 96 84 66'])->assertRedirect();

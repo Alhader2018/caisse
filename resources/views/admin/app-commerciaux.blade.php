@@ -90,6 +90,27 @@
                 </form>
             </div>
         </div>
+        <div class="am-bloc" style="margin-top:14px">
+            <h4>Importer une liste de commerciaux</h4>
+            <p class="hint" style="margin:0 0 8px">Une ligne par commercial : <strong>nom</strong>, <strong>numéro CI</strong> et, si différent, <strong>numéro privé</strong> de connexion
+                (colonnes copiées depuis Excel, ou séparées par « ; »). Avec un seul numéro, c'est le numéro CI et il sert aussi à la connexion
+                (sauf si le commercial a déjà un numéro privé). Un commercial inconnu est créé ; ceux qui ont déjà l'accès ne sont pas touchés.</p>
+            <form method="post" action="{{ route('admin.app-commerciaux.importer') }}">
+                @csrf
+                <div class="am-form" style="margin-bottom:8px">
+                    <label>Fichier Excel ou CSV (facultatif)<input type="file" id="amImportFichier" accept=".xlsx,.csv,.txt,.tsv,.xls"></label>
+                    <span class="hint" id="amImportEtat" style="margin:0"></span>
+                </div>
+                <textarea name="lignes" id="amImportLignes" rows="6" style="width:100%;font-family:ui-monospace,monospace;font-size:13px" placeholder="Moussa Traoré;91968466;76123456&#10;Awa Diarra;90966439">{{ old('lignes') }}</textarea>
+                <button type="submit" class="btn btn-primary" style="margin-top:8px">Importer et donner l'accès</button>
+            </form>
+            @if (session('importErreurs'))
+                <div class="flash flash-error" style="margin-top:10px;display:block">
+                    <strong>Lignes non importées :</strong>
+                    <ul style="margin:4px 0 0 18px">@foreach (session('importErreurs') as $e)<li>{{ $e }}</li>@endforeach</ul>
+                </div>
+            @endif
+        </div>
     </div>
 
     <div class="table-wrap">
@@ -138,4 +159,23 @@
     </div>
     @endif
 </section>
+<script type="module">
+    import { readSpreadsheetFile } from '{{ asset('js/lib/xlsx-reader.js') }}';
+    const f = document.getElementById('amImportFichier'), zone = document.getElementById('amImportLignes'), etat = document.getElementById('amImportEtat');
+    f?.addEventListener('change', async () => {
+        const file = f.files[0];
+        if (!file) return;
+        etat.textContent = 'Lecture…';
+        try {
+            const wb = await readSpreadsheetFile(file);
+            const lignes = (wb.sheets || []).flatMap((s) => s.rows || [])
+                .map((r) => (r || []).map((c) => String(c ?? '').replace(/[\t;\r\n]+/g, ' ').trim()).filter(Boolean).join(';'))
+                .filter(Boolean);
+            zone.value = lignes.join('\n');
+            etat.textContent = lignes.length + ' ligne(s) lue(s) : vérifiez puis cliquez sur « Importer ».';
+        } catch (e) {
+            etat.textContent = 'Fichier illisible : ' + (e.message || e);
+        }
+    });
+</script>
 @endsection

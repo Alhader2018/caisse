@@ -204,6 +204,7 @@ Route::middleware(['auth', 'role'])->group(function () {
         // Application mobile des commerciaux : accès (code PIN + fichier de configuration du téléphone)
         Route::get('/app-commerciaux', [AppCommerciauxController::class, 'index'])->name('app-commerciaux');
         Route::post('/app-commerciaux', [AppCommerciauxController::class, 'store'])->middleware('throttle:20,1')->name('app-commerciaux.store');
+        Route::post('/app-commerciaux/import', [AppCommerciauxController::class, 'importer'])->middleware('throttle:10,1')->name('app-commerciaux.importer');
         Route::post('/app-commerciaux/commercial', [AppCommerciauxController::class, 'ajouter'])->middleware('throttle:20,1')->name('app-commerciaux.ajouter');
         Route::put('/app-commerciaux/sms-demandes', [AppCommerciauxController::class, 'smsDemandes'])->middleware('throttle:20,1')->name('app-commerciaux.sms-demandes');
         Route::put('/app-commerciaux/{acces}/commercial', [AppCommerciauxController::class, 'modifier'])->middleware('throttle:20,1')->name('app-commerciaux.modifier');
